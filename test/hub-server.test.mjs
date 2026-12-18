@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import WebSocket from 'ws'
 import { createHubServer } from '../lib/hub-server.js'
 
 test('the hub serves every static module the H5 entry imports', async () => {
@@ -81,5 +82,41 @@ test('hub plugin sync stores snapshots, requires the host secret, and merges sel
   } finally {
     await hub.stop()
     rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('hub forwards host query strings instead of dropping them', async () => {
+  const hub = createHubServer({ port: 0, host: '127.0.0.1', secret: 'proxy-secret', version: 'test' })
+  const { port } = await hub.start()
+  const seen = []
+  const socket = new WebSocket(
+    `ws://127.0.0.1:${port}/api/aihub/hub/ws?instanceId=fake-host&name=Fake`,
+    { headers: { 'x-aihub-secret': 'proxy-secret' } },
+  )
+  try {
+    await new Promise((resolve, reject) => {
+      socket.once('open', resolve)
+      socket.once('error', reject)
+    })
+    socket.on('message', (raw) => {
+      const message = JSON.parse(String(raw))
+      if (message.type !== 'request') return
+      seen.push(message.path)
+      const body = Buffer.from(JSON.stringify({ ok: true, items: [] }))
+      socket.send(JSON.stringify({
+        type: 'response',
+        id: message.id,
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        bodyBase64: body.toString('base64'),
+      }))
+    })
+    const response = await fetch(`http://127.0.0.1:${port}/api/aihub/host/fake-host/api/aihub/v1/sessions/search?q=hello`)
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { ok: true, items: [] })
+    assert.deepEqual(seen, ['/api/aihub/v1/sessions/search?q=hello'])
+  } finally {
+    socket.close()
+    await hub.stop()
   }
 })
