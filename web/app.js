@@ -9,6 +9,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
   const LANG_KEY = 'dsh-at.lang'
   const DSH_URL = safeHttpUrl(cfg.dshUrl)
   const INITIAL_RETURN_URL = safeDshReturnUrl(new URLSearchParams(location.search).get('return'))
+  const EMBED = new URLSearchParams(location.search).get('embed') === '1'
   const root = document.getElementById('view')
   const modalRoot = document.getElementById('modal-root')
   const toastRoot = document.getElementById('toast-root')
@@ -1792,8 +1793,10 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
           ),
         ),
         h('div', { class: 'topbar-right' },
-          backToDshButton(),
-          h('button', { class: 'btn btn-small', type: 'button', onClick: () => { location.href = openH5Href() } }, t('Open H5')),
+          ...(EMBED ? [] : [
+            backToDshButton(),
+            h('button', { class: 'btn btn-small', type: 'button', onClick: () => { location.href = openH5Href() } }, t('Open H5')),
+          ]),
           langButton(),
         ),
       ),
@@ -1818,8 +1821,10 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
         ),
       ),
       h('div', { class: 'topbar-right' },
-        backToDshButton(),
-        h('button', { class: 'btn btn-small', type: 'button', onClick: () => { location.href = openH5Href() } }, t('Open H5')),
+        ...(EMBED ? [] : [
+          backToDshButton(),
+          h('button', { class: 'btn btn-small', type: 'button', onClick: () => { location.href = openH5Href() } }, t('Open H5')),
+        ]),
         langButton(),
         iconButton('refresh', t('Refresh setup'), () => void loadAdmin()),
       ),

@@ -215,9 +215,11 @@ plugin:
   the account menu's Settings/Feedback icons and cloning one of its rows.
 
 The adjacent icon remains the reliable fallback if a future DSH shell changes
-the menu structure. Clicking either entry opens the local setup page; the menu
-row opens it in a new tab when the browser permits. If a browser forces the
-entry into the current window, use **Back to DSH** on the setup page.
+the menu structure. Clicking either entry opens a compact DSH-AT panel inside
+DSH (about 420×660, resizable), with **Open in browser** and a close button;
+**Esc** also closes it. The panel embeds the local setup page, so it never
+replaces the workspace. If the host does not expose an overlay slot, it falls
+back to a new tab; the setup page's **Back to DSH** covers that path.
 
 ## Security model
 

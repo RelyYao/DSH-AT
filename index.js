@@ -137,12 +137,15 @@ export function apply(ctx) {
           res.end('DSH-AT is still starting. Try again in a moment.')
           return
         }
-        const requestedReturn = safeReturnUrl(req, requestUrl(req).searchParams.get('return'))
+        const query = requestUrl(req).searchParams
+        const requestedReturn = safeReturnUrl(req, query.get('return'))
         const adminUrl = `${hostServer.internalUrl()}/admin`
+        const params = new URLSearchParams()
+        if (requestedReturn) params.set('return', requestedReturn)
+        if (query.get('embed') === '1') params.set('embed', '1')
+        const location = params.size ? `${adminUrl}?${params}` : adminUrl
         res.writeHead(302, {
-          location: requestedReturn
-            ? `${adminUrl}?return=${encodeURIComponent(requestedReturn)}`
-            : adminUrl,
+          location,
           'cache-control': 'no-store',
         })
         res.end()
