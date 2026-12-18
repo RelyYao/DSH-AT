@@ -219,7 +219,10 @@ the menu structure. Clicking either entry opens a compact DSH-AT panel inside
 DSH (about 420×660, resizable), with **Open in browser** and a close button;
 **Esc** also closes it. The panel embeds the local setup page, so it never
 replaces the workspace. If the host does not expose an overlay slot, it falls
-back to a new tab; the setup page's **Back to DSH** covers that path.
+back to a new tab; the setup page's **Back to DSH** covers that path. The
+plugin resolves the loopback setup URL through its host route first, so the
+panel and **Open in browser** work under the DSH desktop's `dsh-app:` scheme
+as well as under DSH Web.
 
 ## Security model
 
@@ -299,6 +302,7 @@ DSH Web side:
 
 ```text
 GET  /api/dsh-at/open                    redirect to the loopback H5 setup page
+GET  /api/dsh-at/open?format=json        return { adminUrl } for the DSH panel
 ```
 
 Hub:

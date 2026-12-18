@@ -78,12 +78,35 @@
       gap: 6px;
     }
     .dsh-at-panel-link {
+      background: none;
+      border: 0;
       color: var(--dsw-alias-brand-primary, #6ea8ff);
+      cursor: pointer;
+      font-family: inherit;
       font-size: 12px;
+      padding: 0;
       text-decoration: none;
     }
     .dsh-at-panel-link:hover {
       text-decoration: underline;
+    }
+    .dsh-at-panel-link:disabled {
+      cursor: default;
+      opacity: .5;
+      text-decoration: none;
+    }
+    .dsh-at-panel-state {
+      align-items: center;
+      color: var(--dsw-alias-label-secondary, #aaa);
+      display: flex;
+      flex: 1 1 auto;
+      flex-direction: column;
+      font-size: 13px;
+      gap: 10px;
+      justify-content: center;
+      min-height: 0;
+      padding: 20px;
+      text-align: center;
     }
     .dsh-at-panel-close {
       align-items: center;
@@ -129,6 +152,9 @@
       panelTitle: 'DSH-AT setup',
       openInBrowser: 'Open in browser',
       close: 'Close',
+      loading: 'Loading setup…',
+      loadFailed: 'Could not load the setup page.',
+      retry: 'Retry',
     },
     zh: {
       footerOpen: '打开 DSH-AT 设置与扫码访问',
@@ -136,6 +162,9 @@
       panelTitle: 'DSH-AT 设置',
       openInBrowser: '在浏览器中打开',
       close: '关闭',
+      loading: '正在加载设置…',
+      loadFailed: '无法加载设置页。',
+      retry: '重试',
     },
   }
 
@@ -143,13 +172,53 @@
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"></rect><path d="M8 21h8M12 18v3"></path><path d="M8 8h2v2H8zM14 8h2v2h-2zM8 12h2v2H8zM14 12h2v2h-2z"></path></svg>`
   }
 
-  function adminOpenHref({ embed = false } = {}) {
-    const current = typeof location !== 'undefined' ? location.href : ''
+  let adminUrl = ''
+  let adminUrlPromise = null
+
+  // The desktop shell runs the UI under its own dsh-app: scheme. A relative
+  // /api/dsh-at/open link would be treated as a workspace path or be denied as
+  // a new window, so resolve the loopback page through the host route first
+  // and open the absolute URL instead.
+  function loadAdminUrl() {
+    if (adminUrl) return Promise.resolve(adminUrl)
+    if (adminUrlPromise) return adminUrlPromise
+    const request = fetch('/api/dsh-at/open?format=json', {
+      headers: { accept: 'application/json' },
+      cache: 'no-store',
+    }).then(async response => {
+      if (!response.ok) throw new Error(`admin URL request failed with HTTP ${response.status}`)
+      const value = await response.json()
+      if (!value || typeof value.adminUrl !== 'string' || !/^https?:\/\//u.test(value.adminUrl)) {
+        throw new Error('admin URL response is invalid')
+      }
+      adminUrl = value.adminUrl
+      return adminUrl
+    })
+    adminUrlPromise = request
+    const clear = () => {
+      if (adminUrlPromise === request) adminUrlPromise = null
+    }
+    request.then(clear, clear)
+    return request
+  }
+
+  function adminPageUrl({ embed = false } = {}) {
+    if (!adminUrl) return ''
     const params = new URLSearchParams()
-    if (current) params.set('return', current)
     if (embed) params.set('embed', '1')
+    if (typeof location !== 'undefined' && (location.protocol === 'http:' || location.protocol === 'https:')) {
+      params.set('return', location.href)
+    }
     const query = params.toString()
-    return `/api/dsh-at/open${query ? `?${query}` : ''}`
+    return query ? `${adminUrl}${adminUrl.includes('?') ? '&' : '?'}${query}` : adminUrl
+  }
+
+  function openAdminInBrowser() {
+    if (!adminUrl) return
+    const opened = window.open(adminPageUrl(), '_blank')
+    if (opened) {
+      try { opened.opener = null } catch { /* cross-origin or already closed */ }
+    }
   }
 
   let React
@@ -182,21 +251,18 @@
   function openPanel() {
     if (overlayAvailable) {
       setPanelOpen(true)
+      if (!adminUrl) void loadAdminUrl().catch(() => {})
       return
     }
-    const href = adminOpenHref()
-    const opened = window.open(href, '_blank')
-    if (opened) {
-      try { opened.opener = null } catch { /* cross-origin or already closed */ }
-    } else {
-      window.location.href = href
-    }
+    openAdminInBrowser()
   }
 
   function OverlayPanel({ t }) {
     const h = React.createElement
     const open = usePanelOpen()
     const tr = typeof t === 'function' ? t : translate
+    const [page, setPage] = React.useState(() => ({ url: adminUrl, error: false }))
+    const [attempt, setAttempt] = React.useState(0)
 
     React.useEffect(() => {
       if (!open) return undefined
@@ -207,7 +273,38 @@
       return () => window.removeEventListener('keydown', onKey)
     }, [open])
 
+    React.useEffect(() => {
+      if (!open || page.url) return undefined
+      let alive = true
+      loadAdminUrl().then(url => {
+        if (alive) setPage({ url, error: false })
+      }, () => {
+        if (alive) setPage({ url: '', error: true })
+      })
+      return () => { alive = false }
+    }, [open, page.url, attempt])
+
     if (!open) return null
+    const body = page.url
+      ? h('iframe', {
+        className: 'dsh-at-panel-frame',
+        src: adminPageUrl({ embed: true }),
+        title: tr('panelTitle'),
+        allow: 'clipboard-write',
+      })
+      : h('div', { className: 'dsh-at-panel-state' },
+        h('span', { text: tr(page.error ? 'loadFailed' : 'loading') }),
+        page.error
+          ? h('button', {
+            className: 'dsh-at-panel-link',
+            type: 'button',
+            onClick: () => {
+              setPage({ url: '', error: false })
+              setAttempt(value => value + 1)
+            },
+          }, tr('retry'))
+          : null,
+      )
     return h('div', {
       className: 'dsh-at-panel',
       role: 'dialog',
@@ -216,11 +313,11 @@
       h('div', { className: 'dsh-at-panel-head' },
         h('strong', { className: 'dsh-at-panel-title' }, tr('panelTitle')),
         h('div', { className: 'dsh-at-panel-actions' },
-          h('a', {
+          h('button', {
             className: 'dsh-at-panel-link',
-            href: adminOpenHref(),
-            target: '_blank',
-            rel: 'noopener noreferrer',
+            type: 'button',
+            disabled: !page.url,
+            onClick: openAdminInBrowser,
           }, tr('openInBrowser')),
           h('button', {
             className: 'dsh-at-panel-close',
@@ -231,12 +328,7 @@
           }, '×'),
         ),
       ),
-      h('iframe', {
-        className: 'dsh-at-panel-frame',
-        src: adminOpenHref({ embed: true }),
-        title: tr('panelTitle'),
-        allow: 'clipboard-write',
-      }),
+      body,
     )
   }
 
@@ -387,6 +479,7 @@
         inject: ['slots', 'locale'],
         apply(ctx) {
           translate = ctx.locale.bind(NS)
+          void loadAdminUrl().catch(() => {})
           ctx.effect(() => ctx.locale.register(NS, MESSAGES), 'dsh-at: locale')
           ctx.effect(() => installAccountMenuEntry(ctx.locale.bind(NS)), 'dsh-at: account menu entry')
           ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({

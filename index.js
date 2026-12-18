@@ -138,8 +138,16 @@ export function apply(ctx) {
           return
         }
         const query = requestUrl(req).searchParams
-        const requestedReturn = safeReturnUrl(req, query.get('return'))
         const adminUrl = `${hostServer.internalUrl()}/admin`
+        if (query.get('format') === 'json') {
+          res.writeHead(200, {
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'no-store',
+          })
+          res.end(JSON.stringify({ adminUrl }))
+          return
+        }
+        const requestedReturn = safeReturnUrl(req, query.get('return'))
         const params = new URLSearchParams()
         if (requestedReturn) params.set('return', requestedReturn)
         if (query.get('embed') === '1') params.set('embed', '1')
