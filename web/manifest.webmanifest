@@ -1,7 +1,7 @@
 {
   "name": "DSH-AT",
   "short_name": "DSH-AT",
-  "description": "Mobile browser access to DeepSeek Harness across several computers.",
+  "description": "DSH-AT — H5 access and a multi-machine hub for DeepSeek Harness. DeepSeek Harness 的 H5 访问与多机 Hub。",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -300,6 +300,23 @@ a {
   font-size: 12.5px;
 }
 
+.lang-toggle {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 9px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.lang-toggle:hover:not(:disabled) {
+  background: var(--bg-soft);
+  color: var(--text);
+}
+
 .icon-btn {
   width: 40px;
   height: 40px;

@@ -1,6 +1,6 @@
 {
   "name": "dsh-at",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "DSH-AT: H5 access and a multi-machine hub for DeepSeek Harness.",
   "license": "MIT",
@@ -51,6 +51,7 @@
     "icon.svg",
     "cordis.patch.yml",
     "README.md",
+    "README.zh-CN.md",
     "LICENSE"
   ],
   "scripts": {

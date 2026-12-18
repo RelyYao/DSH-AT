@@ -1,14 +1,37 @@
+import { detectLocale, normalizeLocale, translate } from './i18n.js'
+
 (() => {
   const cfg = window.__AIHUB__ || { mode: 'host', apiBase: '/api/aihub/v1', admin: false, version: '0' }
   const HUB_MODE = cfg.mode === 'hub'
   const ADMIN_ENABLED = !HUB_MODE && cfg.admin !== false
   const STORE_KEY = 'dsh-at.v1'
   const LEGACY_STORE_KEY = 'aihub-h5.v1'
+  const LANG_KEY = 'dsh-at.lang'
   const DSH_URL = safeHttpUrl(cfg.dshUrl)
   const INITIAL_RETURN_URL = safeDshReturnUrl(new URLSearchParams(location.search).get('return'))
   const root = document.getElementById('view')
   const modalRoot = document.getElementById('modal-root')
   const toastRoot = document.getElementById('toast-root')
+
+  function initialLocale() {
+    try {
+      const saved = localStorage.getItem(LANG_KEY)
+      if (saved) return normalizeLocale(saved)
+    } catch { /* private mode */ }
+    return detectLocale(navigator.languages?.length ? navigator.languages : navigator.language)
+  }
+
+  let locale = initialLocale()
+
+  function t(key, vars) {
+    return translate(locale, key, vars)
+  }
+
+  function applyDocumentLanguage() {
+    document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en'
+  }
+
+  applyDocumentLanguage()
 
   function safeHttpUrl(value) {
     const raw = String(value || '').trim()
@@ -114,17 +137,17 @@
     const value = Number(ms)
     if (!Number.isFinite(value) || value <= 0) return ''
     const delta = Date.now() - value
-    if (delta < 60_000) return 'now'
-    if (delta < 3_600_000) return `${Math.floor(delta / 60_000)}m`
-    if (delta < 86_400_000) return `${Math.floor(delta / 3_600_000)}h`
-    if (delta < 7 * 86_400_000) return `${Math.floor(delta / 86_400_000)}d`
-    return new Date(value).toLocaleDateString([], { month: 'short', day: 'numeric' })
+    if (delta < 60_000) return t('now')
+    if (delta < 3_600_000) return t('{count}m', { count: Math.floor(delta / 60_000) })
+    if (delta < 86_400_000) return t('{count}h', { count: Math.floor(delta / 3_600_000) })
+    if (delta < 7 * 86_400_000) return t('{count}d', { count: Math.floor(delta / 86_400_000) })
+    return new Date(value).toLocaleDateString(locale === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric' })
   }
 
   function formatDateTime(ms) {
     const value = Number(ms)
     if (!Number.isFinite(value) || value <= 0) return '—'
-    return new Date(value).toLocaleString([], {
+    return new Date(value).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -142,7 +165,7 @@
 
   function defaultDeviceName() {
     const platform = navigator.userAgentData?.platform || navigator.platform || ''
-    return `H5 on ${platform || 'browser'}`.slice(0, 80)
+    return t('H5 on {platform}', { platform: platform || 'browser' }).slice(0, 80)
   }
 
   /** Read a one-shot QR pairing fragment and remove it from the address bar. */
@@ -168,11 +191,11 @@
         const payload = await pairMachine(machine, code, defaultDeviceName())
         saveToken(machine, payload.token)
         saveMachineIdentity(machine, payload.host || { instanceId: machine.instanceId, name: machine.name })
-        makeToast(`Paired with ${machineName(machine)}`)
+        makeToast(t('Paired with {name}', { name: machineName(machine) }))
         openMachine(machine)
         return true
       } catch (error) {
-        makeToast(`${messageOf(error)} Refresh the QR code and scan again.`, 'error')
+        makeToast(`${messageOf(error)} ${t('Refresh the QR code and scan again.')}`, 'error')
         return false
       }
     })()
@@ -218,7 +241,7 @@
       entry = {
         key,
         origin: location.origin,
-        name: location.hostname || 'This computer',
+        name: location.hostname || t('This computer'),
         instanceId: '',
         token: '',
       }
@@ -245,7 +268,7 @@
       kind: 'hub',
       key: `hub:${item.instanceId}`,
       instanceId: item.instanceId,
-      name: item.name || 'DSH computer',
+      name: item.name || t('DSH computer'),
       apiBase: `${location.origin}/api/aihub/host/${encodeURIComponent(item.instanceId)}/api/aihub/v1`,
       token: data.hubTokens[item.instanceId] || '',
       online: true,
@@ -338,7 +361,7 @@
   }
 
   async function apiRequest(machine, path, { method = 'GET', body, timeoutMs = 25_000 } = {}) {
-    if (!machine || !machine.apiBase) throw new ApiError('No computer is selected', 0, 'no-machine')
+    if (!machine || !machine.apiBase) throw new ApiError(t('No computer is selected'), 0, 'no-machine')
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     const headers = requestHeaders(machine)
@@ -355,18 +378,18 @@
       try { payload = raw ? JSON.parse(raw) : null } catch { /* non-JSON error */ }
       if (response.status === 401) {
         clearToken(machine)
-        throw new ApiError(payload?.error?.message || 'This browser is not paired. Enter the pairing code again.', 401, 'unauthorized')
+        throw new ApiError(t('This browser is not paired. Enter the pairing code again.'), 401, 'unauthorized')
       }
       if (!response.ok || !payload || payload.ok === false) {
         throw new ApiError(
-          payload?.error?.message || `Request failed (${response.status})`,
+          payload?.error?.message || t('Request failed ({status})', { status: response.status }),
           response.status,
           payload?.error?.code || 'request-failed',
         )
       }
       return payload
     } catch (error) {
-      if (error?.name === 'AbortError') throw new ApiError('The request timed out', 0, 'timeout')
+      if (error?.name === 'AbortError') throw new ApiError(t('The request timed out'), 0, 'timeout')
       throw error
     } finally {
       clearTimeout(timer)
@@ -378,7 +401,7 @@
     let payload = null
     try { payload = await response.json() } catch { /* ignore */ }
     if (!response.ok || !payload?.ok) {
-      throw new ApiError(payload?.error?.message || `Could not read the computer status (${response.status})`, response.status)
+      throw new ApiError(payload?.error?.message || t('Could not read the computer status ({status})', { status: response.status }), response.status)
     }
     return payload
   }
@@ -388,7 +411,7 @@
     let payload = null
     try { payload = await response.json() } catch { /* ignore */ }
     if (!response.ok || !payload?.ok) {
-      throw new ApiError(payload?.error?.message || `Could not read the hub (${response.status})`, response.status)
+      throw new ApiError(payload?.error?.message || t('Could not read the hub ({status})', { status: response.status }), response.status)
     }
     return Array.isArray(payload.machines) ? payload.machines : []
   }
@@ -402,10 +425,16 @@
     let payload = null
     try { payload = await response.json() } catch { /* ignore */ }
     if (response.status === 429) {
-      throw new ApiError('Too many attempts. Wait a minute and try again.', 429, 'pairing-rate-limited')
+      throw new ApiError(t('Too many attempts. Wait a minute and try again.'), 429, 'pairing-rate-limited')
     }
     if (!response.ok || !payload?.ok) {
-      throw new ApiError(payload?.error?.message || 'The pairing code is incorrect or expired.', response.status)
+      throw new ApiError(
+        response.status === 401
+          ? t('The pairing code is incorrect or expired.')
+          : payload?.error?.message || t('The pairing code is incorrect or expired.'),
+        response.status,
+        payload?.error?.code,
+      )
     }
     return payload
   }
@@ -421,14 +450,18 @@
     let payload = null
     try { payload = await response.json() } catch { /* ignore */ }
     if (!response.ok || !payload?.ok) {
-      throw new ApiError(payload?.error?.message || `Admin request failed (${response.status})`, response.status)
+      throw new ApiError(
+        payload?.error?.message || t('Admin request failed ({status})', { status: response.status }),
+        response.status,
+        payload?.error?.code,
+      )
     }
     return payload
   }
 
   function messageOf(error) {
     if (error instanceof ApiError) return error.message
-    return String(error?.message || error || 'Something went wrong')
+    return String(error?.message || error || t('Something went wrong'))
   }
 
   let activeTimer = null
@@ -489,7 +522,7 @@
     returnUrl: INITIAL_RETURN_URL,
   }
 
-  function showLoading(label = 'Connecting…') {
+  function showLoading(label = t('Connecting…')) {
     leaveScreen()
     state.screen = 'loading'
     root.replaceChildren(h('div', { class: 'center' },
@@ -506,14 +539,35 @@
     state.screen = 'error'
     root.replaceChildren(h('div', { class: 'center' },
       h('div', { class: 'card', style: { maxWidth: '420px', width: '100%' } },
-        h('h1', { class: 'card-title', text: 'Could not open DSH-AT' }),
+        h('h1', { class: 'card-title', text: t('Could not open DSH-AT') }),
         h('p', { class: 'muted small', text: message }),
         h('div', { class: 'form-actions' },
-          h('button', { class: 'btn', type: 'button', onClick: () => location.reload() }, 'Reload'),
-          h('button', { class: 'btn btn-primary', type: 'button', onClick: () => void boot() }, 'Retry'),
+          h('button', { class: 'btn', type: 'button', onClick: () => location.reload() }, t('Reload')),
+          h('button', { class: 'btn btn-primary', type: 'button', onClick: () => void boot() }, t('Retry')),
+          langButton(),
         ),
       ),
     ))
+  }
+
+  function switchLanguage() {
+    locale = locale === 'zh' ? 'en' : 'zh'
+    try { localStorage.setItem(LANG_KEY, locale) } catch { /* private mode */ }
+    applyDocumentLanguage()
+    window.location.reload()
+  }
+
+  function langButton() {
+    const target = locale === 'zh' ? 'en' : 'zh'
+    const label = target === 'zh' ? '中文' : 'EN'
+    const title = t(target === 'zh' ? 'Switch to Chinese' : 'Switch to English')
+    return h('button', {
+      class: 'btn btn-small btn-ghost lang-toggle',
+      type: 'button',
+      'aria-label': title,
+      title,
+      onClick: switchLanguage,
+    }, label)
   }
 
   function brand() {
@@ -541,7 +595,7 @@
       window.history.back()
       return
     }
-    makeToast('Open DeepSeek Harness from its own window to return there.', 'error')
+    makeToast(t('Open DeepSeek Harness from its own window to return there.'), 'error')
   }
 
   function openH5Href() {
@@ -553,7 +607,7 @@
     return h('a', {
       class: 'btn btn-small btn-ghost',
       href: state.returnUrl,
-      title: 'Return to DeepSeek Harness',
+      title: t('Return to DeepSeek Harness'),
       rel: 'noreferrer',
     }, 'DSH')
   }
@@ -562,9 +616,9 @@
     return h('button', {
       class: 'btn btn-small',
       type: 'button',
-      title: 'Return to DeepSeek Harness',
+      title: t('Return to DeepSeek Harness'),
       onClick: returnToDsh,
-    }, 'Back to DSH')
+    }, t('Back to DSH'))
   }
 
   function topbar({ title, subtitle, left, right, className = '' } = {}) {
@@ -607,7 +661,7 @@
   function errorBanner(message, onRetry) {
     return h('div', { class: 'error-banner', role: 'alert' },
       h('span', { text: message }),
-      onRetry ? h('button', { type: 'button', onClick: onRetry }, 'Retry') : null,
+      onRetry ? h('button', { type: 'button', onClick: onRetry }, t('Retry')) : null,
     )
   }
 
@@ -616,7 +670,7 @@
       showAdmin()
       return
     }
-    showLoading(HUB_MODE ? 'Checking the hub…' : 'Connecting to this computer…')
+    showLoading(HUB_MODE ? t('Checking the hub…') : t('Connecting to this computer…'))
     try {
       if (HUB_MODE) {
         state.hubMachines = await fetchHubMachines()
@@ -638,7 +692,7 @@
             showMachines()
             return
           }
-          makeToast('That computer is not online on the hub. Refresh the hub and try again.', 'error')
+          makeToast(t('That computer is not online on the hub. Refresh the hub and try again.'), 'error')
         }
         const machine = resolveActiveMachine()
         if (machine && machine.token) restoreMachine(machine)
@@ -683,6 +737,8 @@
     const saved = data.lastSession[machine.key]
     if (data.lastScreen === 'chat' && saved) {
       openChat(machine, saved)
+    } else if (data.lastScreen === 'machines') {
+      showMachines()
     } else {
       showSessions()
     }
@@ -712,12 +768,12 @@
     const children = []
 
     if (HUB_MODE) {
-      children.push(h('div', { class: 'section-title' }, 'Computers on this hub'))
+      children.push(h('div', { class: 'section-title' }, t('Computers on this hub')))
       if (state.hubError) {
         children.push(errorBanner(state.hubError, () => void refreshMachines()))
       }
       if (!state.hubMachines.length) {
-        children.push(emptyState('hub', 'No computers connected yet', 'Install this plugin on a computer and point it at this hub. It will appear here automatically.'))
+        children.push(emptyState('hub', t('No computers connected yet'), t('Install this plugin on a computer and point it at this hub. It will appear here automatically.')))
       } else {
         const list = h('div', { class: 'list', role: 'list' })
         for (const item of state.hubMachines) {
@@ -725,25 +781,25 @@
           const isActive = Boolean(machine.token) && active && active.key === machine.key
           list.appendChild(renderMachineCard(machine, {
             active: isActive,
-            meta: machine.token ? 'Paired on this browser' : 'Pairing required',
+            meta: machine.token ? t('Paired on this browser') : t('Pairing required'),
             paired: Boolean(machine.token),
           }))
         }
         children.push(list)
       }
       children.push(h('div', { class: 'card', style: { marginTop: '16px' } },
-        h('h2', { class: 'card-title', text: 'Add more computers' }),
-        h('p', { class: 'muted small', text: 'Run DeepSeek Harness on each computer, install this plugin, and set the same hub URL and secret in its local admin page. Each computer connects outward to the hub — no public address is needed.' }),
+        h('h2', { class: 'card-title', text: t('Add more computers') }),
+        h('p', { class: 'muted small', text: t('Run DeepSeek Harness on each computer, install this plugin, and set the same hub URL and secret in its local admin page. Each computer connects outward to the hub — no public address is needed.') }),
       ))
     } else {
       if (state.bootError) {
-        children.push(errorBanner(`Could not read this computer: ${state.bootError}`, () => void boot()))
+        children.push(errorBanner(t('Could not read this computer: {error}', { error: state.bootError }), () => void boot()))
       }
-      children.push(h('div', { class: 'section-title' }, 'This computer'))
+      children.push(h('div', { class: 'section-title' }, t('This computer')))
       const current = directMachine(currentEntry)
       children.push(renderMachineCard(current, {
         active: Boolean(current.token) && active && active.key === current.key,
-        meta: current.token ? 'Paired on this browser' : 'Pairing required',
+        meta: current.token ? t('Paired on this browser') : t('Pairing required'),
         paired: Boolean(current.token),
       }))
 
@@ -751,12 +807,12 @@
         .filter(entry => entry.key !== currentEntry.key)
         .map(directMachine)
       if (others.length) {
-        children.push(h('div', { class: 'section-title' }, 'Other computers'))
+        children.push(h('div', { class: 'section-title' }, t('Other computers')))
         const list = h('div', { class: 'list' })
         for (const machine of others) {
           const card = renderMachineCard(machine, {
             active: Boolean(machine.token) && active && active.key === machine.key,
-            meta: machine.token ? 'Paired on this browser' : 'Pairing required',
+            meta: machine.token ? t('Paired on this browser') : t('Pairing required'),
             paired: Boolean(machine.token),
             onRemove: () => removeDirectHost(machine),
           })
@@ -766,8 +822,8 @@
       }
 
       children.push(h('div', { class: 'card', style: { marginTop: '16px' } },
-        h('h2', { class: 'card-title', text: 'Add a computer by address' }),
-        h('p', { class: 'muted small', text: 'Use a computer’s local address, or its public HTTPS address if you have one. You can pair it after adding it.' }),
+        h('h2', { class: 'card-title', text: t('Add a computer by address') }),
+        h('p', { class: 'muted small', text: t('Use a computer’s local address, or its public HTTPS address if you have one. You can pair it after adding it.') }),
         h('form', {
           class: 'add-host',
           onSubmit: event => {
@@ -784,27 +840,27 @@
               autocomplete: 'off',
               spellcheck: 'false',
               placeholder: 'http://192.168.1.20:43110',
-              'aria-label': 'Computer address',
+              'aria-label': t('Computer address'),
               required: true,
             }),
           ),
-          h('button', { class: 'btn btn-primary', type: 'submit' }, 'Add'),
+          h('button', { class: 'btn btn-primary', type: 'submit' }, t('Add')),
         ),
         h('div', { class: 'form-error', id: 'add-host-error' }),
       ))
 
       children.push(h('div', { class: 'card', style: { marginTop: '12px' } },
-        h('h2', { class: 'card-title', text: 'Where is the pairing code?' }),
-        h('p', { class: 'muted small', text: 'On the computer you want to connect, open its local admin page: http://127.0.0.1:<port>/admin. The six-digit code is at the top of that page.' }),
+        h('h2', { class: 'card-title', text: t('Where is the pairing code?') }),
+        h('p', { class: 'muted small', text: t('On the computer you want to connect, open its local admin page: http://127.0.0.1:<port>/admin. The six-digit code is at the top of that page.') }),
       ))
     }
 
-    const refresh = iconButton('refresh', 'Refresh', () => void refreshMachines())
+    const refresh = iconButton('refresh', t('Refresh'), () => void refreshMachines())
     const top = topbar({
       title: 'DSH-AT',
-      subtitle: HUB_MODE ? 'Choose a computer on the hub' : 'Choose a computer',
+      subtitle: HUB_MODE ? t('Choose a computer on the hub') : t('Choose a computer'),
       left: brandMark(),
-      right: [dshLink(), refresh].filter(Boolean),
+      right: [dshLink(), langButton(), refresh].filter(Boolean),
     })
 
     root.replaceChildren(
@@ -822,23 +878,23 @@
         class: 'btn btn-primary btn-small',
         type: 'button',
         onClick: () => void openMachine(machine),
-      }, 'Open'))
+      }, t('Open')))
     } else {
       actions.push(h('button', {
         class: 'btn btn-small',
         type: 'button',
         onClick: () => openPairDialog(machine),
-      }, 'Pair'))
+      }, t('Pair')))
     }
     if (onRemove) {
-      actions.push(iconButton('close', 'Remove computer', () => onRemove(), 'small'))
+      actions.push(iconButton('close', t('Remove computer'), () => onRemove(), 'small'))
     }
     return h('div', { class: 'machine', role: 'listitem' },
       h('div', { class: `machine-icon ${active ? 'active' : ''}`.trim() }, svgIcon(machine.kind === 'hub' ? 'hub' : 'computer')),
       h('div', { class: 'machine-main' },
         h('div', { class: 'machine-name' },
           h('span', { class: 'machine-name-text', text: machineName(machine) }),
-          active ? h('span', { class: 'badge', text: 'Active' }) : null,
+          active ? h('span', { class: 'badge', text: t('Active') }) : null,
         ),
         h('div', { class: 'machine-meta', text: meta }),
       ),
@@ -912,11 +968,11 @@
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('bad protocol')
       origin = parsed.origin
     } catch {
-      if (errorNode) errorNode.textContent = 'Enter a full address such as http://192.168.1.20:43110.'
+      if (errorNode) errorNode.textContent = t('Enter a full address such as http://192.168.1.20:43110.')
       return
     }
     if (origin === location.origin) {
-      if (errorNode) errorNode.textContent = 'This is already the current computer.'
+      if (errorNode) errorNode.textContent = t('This is already the current computer.')
       return
     }
     const key = `direct:${origin}`
@@ -931,10 +987,10 @@
         entry.instanceId = status.host?.instanceId || entry.instanceId
       }
       saveData()
-      makeToast(`Added ${entry.name}`)
+      makeToast(t('Added {name}', { name: entry.name }))
       if (state.screen === 'machines') renderMachines()
     } catch (error) {
-      if (errorNode) errorNode.textContent = `Could not reach that computer: ${messageOf(error)}`
+      if (errorNode) errorNode.textContent = t('Could not reach that computer: {error}', { error: messageOf(error) })
     }
   }
 
@@ -943,7 +999,7 @@
   }
 
   function removeDirectHost(machine) {
-    if (!window.confirm(`Remove ${machine.name} from this browser?`)) return
+    if (!window.confirm(t('Remove {name} from this browser?', { name: machine.name }))) return
     data.directHosts = data.directHosts.filter(item => item.key !== machine.key)
     if (data.active?.kind === 'direct' && data.active.key === machine.key) data.active = null
     if (state.active?.key === machine.key) state.active = null
@@ -969,7 +1025,7 @@
       maxlength: '6',
       autocomplete: 'one-time-code',
       placeholder: '000000',
-      'aria-label': 'Six-digit pairing code',
+      'aria-label': t('Six-digit pairing code'),
       required: true,
     })
     const nameInput = h('input', {
@@ -979,48 +1035,48 @@
       maxlength: '80',
       autocomplete: 'off',
       value: defaultDeviceName(),
-      'aria-label': 'This browser name',
+      'aria-label': t('This browser name'),
     })
-    const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Pair')
+    const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, t('Pair'))
     const form = h('form', {
       onSubmit: async event => {
         event.preventDefault()
         errorNode.textContent = ''
         const code = String(codeInput.value || '').replace(/\D/g, '').slice(0, 6)
         if (code.length !== 6) {
-          errorNode.textContent = 'Enter the six-digit code shown on the computer.'
+          errorNode.textContent = t('Enter the six-digit code shown on the computer.')
           codeInput.focus()
           return
         }
         submit.disabled = true
-        submit.replaceChildren(h('span', { class: 'spinner small' }), h('span', { text: ' Pairing…' }))
+        submit.replaceChildren(h('span', { class: 'spinner small' }), h('span', { text: ` ${t('Pairing…')}` }))
         try {
           const payload = await pairMachine(machine, code, nameInput.value.trim() || defaultDeviceName())
           saveToken(machine, payload.token)
           saveMachineIdentity(machine, payload.host || { instanceId: machine.instanceId, name: machine.name })
           closeDialog()
-          makeToast(`Paired with ${machineName(machine)}`)
+          makeToast(t('Paired with {name}', { name: machineName(machine) }))
           await openMachine(machine)
         } catch (error) {
           errorNode.textContent = messageOf(error)
           submit.disabled = false
-          submit.replaceChildren('Pair')
+          submit.replaceChildren(t('Pair'))
           codeInput.focus()
           codeInput.select()
         }
       },
     },
       h('div', { class: 'form-row' },
-        h('label', { for: 'pair-code', text: 'Pairing code' }),
+        h('label', { for: 'pair-code', text: t('Pairing code') }),
         codeInput,
       ),
       h('div', { class: 'form-row' },
-        h('label', { for: 'pair-device', text: 'Name this browser' }),
+        h('label', { for: 'pair-device', text: t('Name this browser') }),
         nameInput,
       ),
       errorNode,
       h('div', { class: 'dialog-actions' },
-        h('button', { class: 'btn btn-ghost', type: 'button', onClick: closeDialog }, 'Cancel'),
+        h('button', { class: 'btn btn-ghost', type: 'button', onClick: closeDialog }, t('Cancel')),
         submit,
       ),
     )
@@ -1031,10 +1087,10 @@
     const dialog = h('div', { class: 'dialog dialog-backdrop-inner', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'pair-title' },
       h('div', { class: 'dialog-head' },
         h('div', null,
-          h('h2', { class: 'dialog-title', id: 'pair-title', text: `Pair with ${machineName(machine)}` }),
-          h('p', { class: 'dialog-subtitle', text: 'Enter the six-digit code shown in that computer’s local admin page.' }),
+          h('h2', { class: 'dialog-title', id: 'pair-title', text: t('Pair with {name}', { name: machineName(machine) }) }),
+          h('p', { class: 'dialog-subtitle', text: t('Enter the six-digit code shown in that computer’s local admin page.') }),
         ),
-        iconButton('close', 'Close', closeDialog),
+        iconButton('close', t('Close'), closeDialog),
       ),
       form,
     )
@@ -1089,14 +1145,15 @@
       left: brandMark(),
       right: [
         dshLink(),
-        iconButton('remote', 'Open the full DSH web page', () => void openFullDsh()),
-        iconButton('computers', 'Switch computer', showMachines),
-        ...(ADMIN_ENABLED ? [iconButton('gear', 'Computer setup', showAdmin)] : []),
-        iconButton('refresh', 'Refresh sessions', () => void loadSessions({ manual: true })),
+        iconButton('remote', t('Open the full DSH web page'), () => void openFullDsh()),
+        iconButton('computers', t('Switch computer'), showMachines),
+        ...(ADMIN_ENABLED ? [iconButton('gear', t('Computer setup'), showAdmin)] : []),
+        langButton(),
+        iconButton('refresh', t('Refresh sessions'), () => void loadSessions({ manual: true })),
       ].filter(Boolean),
     })
     const newChat = h('button', { class: 'btn btn-primary', type: 'button', id: 'new-session', onClick: () => void createSession() },
-      svgIcon('plus'), h('span', { text: 'New conversation' }),
+      svgIcon('plus'), h('span', { text: t('New conversation') }),
     )
     return h('div', { class: 'screen' },
       top,
@@ -1122,25 +1179,25 @@
     if (state.sessionsLoading && state.sessions.length === 0) {
       container.appendChild(h('div', { class: 'empty-state' },
         h('span', { class: 'spinner' }),
-        h('strong', { text: 'Loading conversations' }),
-        h('p', { text: 'Reading sessions from this computer.' }),
+        h('strong', { text: t('Loading conversations') }),
+        h('p', { text: t('Reading sessions from this computer.') }),
       ))
       return
     }
     if (!state.sessions.length) {
-      container.appendChild(emptyState('conversation', 'No conversations yet', 'Start a new conversation, or pick an existing session from the computer after it appears here.'))
+      container.appendChild(emptyState('conversation', t('No conversations yet'), t('Start a new conversation, or pick an existing session from the computer after it appears here.')))
       return
     }
-    container.appendChild(h('div', { class: 'section-title' }, `Conversations · ${state.sessions.length}`))
+    container.appendChild(h('div', { class: 'section-title' }, t('Conversations · {count}', { count: state.sessions.length })))
     const list = h('div', { class: 'list' })
     for (const session of state.sessions) {
       list.appendChild(h('button', { class: 'session', type: 'button', onClick: () => openChat(state.active, session.id) },
         h('div', { class: 'session-main' },
           h('div', { class: 'session-title' },
-            session.running ? h('span', { class: 'dot green', 'aria-label': 'running' }) : null,
-            h('span', { class: 'session-title-text', text: session.title || (session.blank ? 'New conversation' : 'Conversation') }),
+            session.running ? h('span', { class: 'dot green', 'aria-label': t('running') }) : null,
+            h('span', { class: 'session-title-text', text: session.title || (session.blank ? t('New conversation') : t('Conversation')) }),
           ),
-          h('div', { class: 'session-meta', text: session.cwd ? basename(session.cwd) : 'No project folder' }),
+          h('div', { class: 'session-meta', text: session.cwd ? basename(session.cwd) : t('No project folder') }),
         ),
         h('div', { class: 'session-time', text: formatTime(session.updatedAt) }),
         h('div', { class: 'session-chevron' }, svgIcon('chevronRight')),
@@ -1191,7 +1248,7 @@
   function handleAuthLost(error) {
     clearActiveTimer()
     clearAdminTimers()
-    makeToast(error?.message || 'Pair this browser again.', 'error')
+    makeToast(error?.message || t('Pair this browser again.'), 'error')
     showMachines()
   }
 
@@ -1200,7 +1257,7 @@
     const button = document.getElementById('new-session')
     if (button) {
       button.disabled = true
-      button.replaceChildren(h('span', { class: 'spinner small' }), h('span', { text: ' Creating…' }))
+      button.replaceChildren(h('span', { class: 'spinner small' }), h('span', { text: ` ${t('Creating…')}` }))
     }
     try {
       const payload = await apiRequest(state.active, '/session', { method: 'POST', body: {} })
@@ -1217,7 +1274,7 @@
     } finally {
       if (button) {
         button.disabled = false
-        button.replaceChildren(svgIcon('plus'), h('span', { text: 'New conversation' }))
+        button.replaceChildren(svgIcon('plus'), h('span', { text: t('New conversation') }))
       }
     }
   }
@@ -1233,7 +1290,7 @@
     try {
       const payload = await apiRequest(state.active, '/remote-ticket', { method: 'POST', body: {} })
       const url = payload?.ticket?.url
-      if (typeof url !== 'string' || !url) throw new Error('DSH did not return a remote login link')
+      if (typeof url !== 'string' || !url) throw new Error(t('DSH did not return a remote login link'))
       if (popup) popup.location.href = url
       else location.href = url
     } catch (error) {
@@ -1295,20 +1352,21 @@
     const machine = state.active
     const top = h('header', { class: 'topbar chat-topbar' },
       h('div', { class: 'topbar-left' },
-        iconButton('back', 'Back to conversations', () => { showSessions() }),
+        iconButton('back', t('Back to conversations'), () => { showSessions() }),
         h('div', { class: 'topbar-title' },
-          h('strong', { id: 'chat-title', text: state.chatTitle || 'Conversation' }),
+          h('strong', { id: 'chat-title', text: state.chatTitle || t('Conversation') }),
           h('small', { id: 'chat-subtitle', text: machineName(machine) }),
         ),
       ),
       h('div', { class: 'topbar-right' },
         dshLink(),
+        langButton(),
         h('button', {
           class: 'icon-btn filled danger',
           type: 'button',
           id: 'chat-stop',
-          'aria-label': 'Stop the current turn',
-          title: 'Stop',
+          'aria-label': t('Stop the current turn'),
+          title: t('Stop'),
           hidden: true,
           onClick: () => void cancelTurn(),
         }, svgIcon('stop')),
@@ -1330,22 +1388,22 @@
         scrollToBottom(true)
         updateJumpButton()
       },
-    }, svgIcon('arrowDown'), ' Latest')
+    }, svgIcon('arrowDown'), ' ', t('Latest'))
 
     const input = h('textarea', {
       class: 'textarea',
       id: 'chat-input',
       rows: '1',
-      placeholder: 'Message this session…',
-      'aria-label': 'Message this session',
+      placeholder: t('Message this session…'),
+      'aria-label': t('Message this session'),
       autocomplete: 'off',
     })
     const send = h('button', {
       class: 'composer-send',
       type: 'submit',
       id: 'chat-send',
-      'aria-label': 'Send message',
-      title: 'Send',
+      'aria-label': t('Send message'),
+      title: t('Send'),
       disabled: true,
     }, svgIcon('send'))
 
@@ -1370,7 +1428,7 @@
 
     const composerWrap = h('div', { class: 'composer-wrap' },
       form,
-      h('div', { class: 'composer-hint', id: 'chat-hint', text: 'Enter to send · Shift+Enter for a new line' }),
+      h('div', { class: 'composer-hint', id: 'chat-hint', text: t('Enter to send · Shift+Enter for a new line') }),
     )
 
     return h('div', { class: 'screen chat-screen' }, top, body, jump, composerWrap)
@@ -1397,22 +1455,22 @@
     const stop = document.getElementById('chat-stop')
     const hint = document.getElementById('chat-hint')
     const input = document.getElementById('chat-input')
-    if (title) title.textContent = state.chatTitle || 'Conversation'
+    if (title) title.textContent = state.chatTitle || t('Conversation')
     let status = machineName(state.active)
-    if (state.running) status += ' · Running'
-    if (state.pendingInput.includes('approval')) status += ' · Approval needed'
-    else if (state.pendingInput.includes('question')) status += ' · Question pending'
+    if (state.running) status += ` · ${t('Running')}`
+    if (state.pendingInput.includes('approval')) status += ` · ${t('Approval needed')}`
+    else if (state.pendingInput.includes('question')) status += ` · ${t('Question pending')}`
     if (subtitle) subtitle.textContent = status
     if (stop) stop.hidden = !state.running
-    if (input) input.placeholder = state.running ? 'Message while running (queued)…' : 'Message this session…'
-    if (hint) hint.textContent = state.running ? 'Messages sent while a turn is running are queued.' : 'Enter to send · Shift+Enter for a new line'
+    if (input) input.placeholder = state.running ? t('Message while running (queued)…') : t('Message this session…')
+    if (hint) hint.textContent = state.running ? t('Messages sent while a turn is running are queued.') : t('Enter to send · Shift+Enter for a new line')
     updateSendButton()
   }
 
   function runningLabel() {
-    if (state.pendingInput.includes('approval')) return 'Waiting for approval on the computer'
-    if (state.pendingInput.includes('question')) return 'Waiting for a question to be answered'
-    return 'Working…'
+    if (state.pendingInput.includes('approval')) return t('Waiting for approval on the computer')
+    if (state.pendingInput.includes('question')) return t('Waiting for a question to be answered')
+    return t('Working…')
   }
 
   function appendRichText(parent, text, depth = 0) {
@@ -1471,8 +1529,8 @@
   function messageNode(entry, results) {
     if (entry.type === 'user') {
       const bubble = h('div', { class: 'bubble' }, renderText(entry.text))
-      if (entry.truncated) bubble.appendChild(h('div', { class: 'truncated-note', text: 'Message shortened in this view.' }))
-      return h('div', { class: 'message user', 'aria-label': 'You' },
+      if (entry.truncated) bubble.appendChild(h('div', { class: 'truncated-note', text: t('Message shortened in this view.') }))
+      return h('div', { class: 'message user', 'aria-label': t('You') },
         bubble,
       )
     }
@@ -1481,15 +1539,15 @@
       const bubble = h('div', { class: 'bubble' })
       if (entry.reasoning) {
         const details = h('details', { class: 'reasoning' },
-          h('summary', { text: 'Thinking' }),
+          h('summary', { text: t('Thinking') }),
           h('pre', { text: entry.reasoning }),
         )
-        if (entry.reasoningTruncated) details.appendChild(h('div', { class: 'truncated-note', text: 'Reasoning shortened.' }))
+        if (entry.reasoningTruncated) details.appendChild(h('div', { class: 'truncated-note', text: t('Reasoning shortened.') }))
         bubble.appendChild(details)
       }
       if (entry.text) bubble.appendChild(renderText(entry.text))
-      if (entry.truncated) bubble.appendChild(h('div', { class: 'truncated-note', text: 'Reply shortened in this view.' }))
-      return h('div', { class: 'message assistant', 'aria-label': 'Assistant' },
+      if (entry.truncated) bubble.appendChild(h('div', { class: 'truncated-note', text: t('Reply shortened in this view.') }))
+      return h('div', { class: 'message assistant', 'aria-label': t('Assistant') },
         bubble,
       )
     }
@@ -1551,7 +1609,7 @@
     node.hidden = false
     clearNode(node)
     node.appendChild(h('span', { text: state.chatError }))
-    node.appendChild(h('button', { type: 'button', onClick: () => { state.chatError = ''; renderChatError(); void pollChat() } }, 'Retry'))
+    node.appendChild(h('button', { type: 'button', onClick: () => { state.chatError = ''; renderChatError(); void pollChat() } }, t('Retry')))
   }
 
   function renderMessages({ initial = false } = {}) {
@@ -1569,11 +1627,11 @@
     if (state.chatLoading && state.entries.length === 0) {
       fragment.appendChild(h('div', { class: 'empty-state' },
         h('span', { class: 'spinner' }),
-        h('strong', { text: 'Loading conversation' }),
-        h('p', { text: 'Reading the Session history from this computer.' }),
+        h('strong', { text: t('Loading conversation') }),
+        h('p', { text: t('Reading the session history from this computer.') }),
       ))
     } else if (state.entries.length === 0) {
-      fragment.appendChild(emptyState('conversation', 'No messages yet', 'Send a message below to start this conversation.'))
+      fragment.appendChild(emptyState('conversation', t('No messages yet'), t('Send a message below to start this conversation.')))
     } else {
       for (const entry of state.entries) {
         if (entry.type === 'title' || entry.type === 'tool-result') continue
@@ -1711,7 +1769,7 @@
         method: 'POST',
         body: { sessionId: state.currentSessionId },
       })
-      makeToast('Stopping the current turn…')
+      makeToast(t('Stopping the current turn…'))
       clearActiveTimer()
       scheduleChatPoll(300)
     } catch (error) {
@@ -1729,20 +1787,21 @@
       h('header', { class: 'topbar' },
         h('div', { class: 'topbar-left' }, brandMark(),
           h('div', { class: 'topbar-title' },
-            h('strong', { text: 'Computer setup' }),
-            h('small', { text: 'Local admin' }),
+            h('strong', { text: t('Computer setup') }),
+            h('small', { text: t('Local admin') }),
           ),
         ),
         h('div', { class: 'topbar-right' },
           backToDshButton(),
-          h('button', { class: 'btn btn-small', type: 'button', onClick: () => { location.href = openH5Href() } }, 'Open H5'),
+          h('button', { class: 'btn btn-small', type: 'button', onClick: () => { location.href = openH5Href() } }, t('Open H5')),
+          langButton(),
         ),
       ),
       h('main', { class: 'content narrow' },
         h('div', { id: 'admin-root' },
           h('div', { class: 'empty-state' },
             h('span', { class: 'spinner' }),
-            h('strong', { text: 'Reading this computer' }),
+            h('strong', { text: t('Reading this computer') }),
           ),
         ),
       ),
@@ -1754,14 +1813,15 @@
     return h('header', { class: 'topbar' },
       h('div', { class: 'topbar-left' }, brandMark(),
         h('div', { class: 'topbar-title' },
-          h('strong', { text: 'Computer setup' }),
-          h('small', { text: 'Local admin' }),
+          h('strong', { text: t('Computer setup') }),
+          h('small', { text: t('Local admin') }),
         ),
       ),
       h('div', { class: 'topbar-right' },
         backToDshButton(),
-        h('button', { class: 'btn btn-small', type: 'button', onClick: () => { location.href = openH5Href() } }, 'Open H5'),
-        iconButton('refresh', 'Refresh setup', () => void loadAdmin()),
+        h('button', { class: 'btn btn-small', type: 'button', onClick: () => { location.href = openH5Href() } }, t('Open H5')),
+        langButton(),
+        iconButton('refresh', t('Refresh setup'), () => void loadAdmin()),
       ),
     )
   }
@@ -1788,14 +1848,14 @@
       adminHeader(),
       h('main', { class: 'content narrow' },
         h('div', { class: 'card' },
-          h('h2', { class: 'card-title', text: forbidden ? 'Open this page on the computer itself' : 'Could not read the setup state' }),
+          h('h2', { class: 'card-title', text: forbidden ? t('Open this page on the computer itself') : t('Could not read the setup state') }),
           h('p', { class: 'muted small', text: forbidden
-            ? 'For safety, the pairing code and hub secret are only available on the computer where DeepSeek Harness is running. Open http://127.0.0.1:<port>/admin in a browser on that computer.'
+            ? t('For safety, the pairing code and hub secret are only available on the computer where DeepSeek Harness is running. Open http://127.0.0.1:<port>/admin in a browser on that computer.')
             : state.adminError,
           }),
           h('div', { class: 'form-actions' },
-            h('button', { class: 'btn', type: 'button', onClick: () => void loadAdmin() }, 'Retry'),
-            h('button', { class: 'btn btn-primary', type: 'button', onClick: () => { location.href = openH5Href() } }, 'Open H5'),
+            h('button', { class: 'btn', type: 'button', onClick: () => void loadAdmin() }, t('Retry')),
+            h('button', { class: 'btn btn-primary', type: 'button', onClick: () => { location.href = openH5Href() } }, t('Open H5')),
           ),
         ),
       ),
@@ -1804,11 +1864,11 @@
 
   function quickLinkLabel(link) {
     switch (link.kind) {
-      case 'public': return 'Public address'
-      case 'hub': return link.connected ? 'Hub' : 'Hub (offline)'
-      case 'lan': return 'Local network'
-      case 'local': return 'On this computer'
-      default: return 'H5 address'
+      case 'public': return t('Public address')
+      case 'hub': return link.connected ? t('Hub') : t('Hub (offline)')
+      case 'lan': return t('Local network')
+      case 'local': return t('On this computer')
+      default: return t('H5 address')
     }
   }
 
@@ -1818,35 +1878,38 @@
     const tiles = links
       .filter(link => link && link.qrDataUrl)
       .map(link => h('div', { class: 'qr-tile' },
-        link.recommended ? h('span', { class: 'badge success', text: 'Recommended' }) : null,
+        link.recommended ? h('span', { class: 'badge success', text: t('Recommended') }) : null,
         h('img', {
           class: 'qr-image',
           src: link.qrDataUrl,
-          alt: `QR code for ${quickLinkLabel(link)}`,
+          alt: t('QR code for {label}', { label: quickLinkLabel(link) }),
           width: 220,
           height: 220,
         }),
         h('strong', { class: 'qr-label', text: quickLinkLabel(link) }),
         link.baseUrl ? h('code', { class: 'qr-url', text: link.baseUrl }) : null,
         link.kind === 'hub' && link.connected === false
-          ? h('div', { class: 'form-error', text: 'The hub is not connected right now.' })
+          ? h('div', { class: 'form-error', text: t('The hub is not connected right now.') })
           : null,
       ))
     return h('div', { class: 'card' },
-      h('h2', { class: 'card-title', text: 'Scan to open H5' }),
-      h('p', { class: 'muted small', text: 'Scan with the phone camera. The QR includes a one-time pairing code, so the H5 opens already paired. It expires with the pairing code.' }),
+      h('h2', { class: 'card-title', text: t('Scan to open H5') }),
+      h('p', { class: 'muted small', text: t('Scan with the phone camera. The QR includes a one-time pairing code, so the H5 opens already paired. It expires with the pairing code.') }),
       tiles.length
         ? h('div', { class: 'qr-grid' }, ...tiles)
-        : h('p', { class: 'faint small', text: 'No H5 address is available yet.' }),
-      h('p', { class: 'kbd-note', text: `Pairing code ${info.pairing.code} · expires in ${formatRemaining(info.pairing.expiresAt)} · refresh after a successful scan for a fresh code.` }),
+        : h('p', { class: 'faint small', text: t('No H5 address is available yet.') }),
+      h('p', { class: 'kbd-note', text: t('Pairing code {code} · expires in {time} · refresh after a successful scan for a fresh code.', {
+        code: info.pairing.code,
+        time: formatRemaining(info.pairing.expiresAt),
+      }) }),
     )
   }
 
   function renderPublicUrlCard(info) {
     const current = info.publicUrl || ''
     return h('div', { class: 'card' },
-      h('h2', { class: 'card-title', text: 'Public H5 address' }),
-      h('p', { class: 'muted small', text: 'Put the HTTPS base address of a reverse proxy or tunnel that forwards to this H5 server. The QR above switches to this address. Leave it blank to use a Hub or local addresses.' }),
+      h('h2', { class: 'card-title', text: t('Public H5 address') }),
+      h('p', { class: 'muted small', text: t('Put the HTTPS base address of a reverse proxy or tunnel that forwards to this H5 server. The QR above switches to this address. Leave it blank to use a Hub or local addresses.') }),
       h('form', {
         class: 'add-host',
         onSubmit: async event => {
@@ -1861,7 +1924,7 @@
               body: { url: input.value.trim() },
             })
             state.admin = result
-            makeToast(result.publicUrl ? 'Public H5 address saved' : 'Public H5 address cleared')
+            makeToast(result.publicUrl ? t('Public H5 address saved') : t('Public H5 address cleared'))
             rerenderAdmin()
           } catch (error) {
             errorNode.textContent = messageOf(error)
@@ -1878,13 +1941,13 @@
             spellcheck: 'false',
             placeholder: 'https://h5.example.com',
             value: current,
-            'aria-label': 'Public H5 address',
+            'aria-label': t('Public H5 address'),
           }),
         ),
-        h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save'),
+        h('button', { class: 'btn btn-primary', type: 'submit' }, t('Save')),
         h('div', { class: 'form-error' }),
       ),
-      h('p', { class: 'faint small', style: { marginTop: '8px' }, text: 'This plugin does not create the tunnel, DNS record, or TLS certificate. Submit an empty field to clear the address.' }),
+      h('p', { class: 'faint small', style: { marginTop: '8px' }, text: t('This plugin does not create the tunnel, DNS record, or TLS certificate. Submit an empty field to clear the address.') }),
     )
   }
 
@@ -1895,14 +1958,14 @@
     const parts = []
 
     if (available) {
-      parts.push(h('p', { class: 'muted small', text: 'Uses DSH’s own remote-connection login. Generate a one-use QR to sign another browser into the complete DSH web UI. The normal DSH remote connection remains the authority for access.' }))
+      parts.push(h('p', { class: 'muted small', text: t('Uses DSH’s own remote-connection login. Generate a one-use QR to sign another browser into the complete DSH web UI. The normal DSH remote connection remains the authority for access.') }))
       if (ticket) {
         parts.push(h('div', { class: 'remote-ticket' },
-          h('img', { class: 'qr-image', src: ticket.qrDataUrl, alt: 'DSH remote login QR', width: 220, height: 220 }),
-          h('div', { class: 'pair-expiry', id: 'remote-expiry', text: `Expires in ${formatRemaining(ticket.expiresAt)}` }),
+          h('img', { class: 'qr-image', src: ticket.qrDataUrl, alt: t('DSH remote login QR'), width: 220, height: 220 }),
+          h('div', { class: 'pair-expiry', id: 'remote-expiry', text: t('Expires in {time}', { time: formatRemaining(ticket.expiresAt) }) }),
           h('div', { class: 'form-actions' },
-            h('button', { class: 'btn btn-small', type: 'button', onClick: () => void copyText(ticket.url, 'DSH login link') }, 'Copy login link'),
-            h('button', { class: 'btn btn-small', type: 'button', disabled: state.remoteLoading, onClick: () => void createRemoteQr() }, state.remoteLoading ? 'Creating…' : 'New QR'),
+            h('button', { class: 'btn btn-small', type: 'button', onClick: () => void copyText(ticket.url, t('DSH login link')) }, t('Copy login link')),
+            h('button', { class: 'btn btn-small', type: 'button', disabled: state.remoteLoading, onClick: () => void createRemoteQr() }, state.remoteLoading ? t('Creating…') : t('New QR')),
           ),
         ))
       } else {
@@ -1912,13 +1975,13 @@
             type: 'button',
             disabled: state.remoteLoading,
             onClick: () => void createRemoteQr(),
-          }, state.remoteLoading ? 'Creating…' : 'Create DSH login QR'),
+          }, state.remoteLoading ? t('Creating…') : t('Create DSH login QR')),
         ))
       }
-      parts.push(h('p', { class: 'faint small', text: 'The QR is single-use and expires after two minutes. Only use it on a device you trust.' }))
+      parts.push(h('p', { class: 'faint small', text: t('The QR is single-use and expires after two minutes. Only use it on a device you trust.') }))
     } else {
-      parts.push(h('p', { class: 'muted small', text: 'DSH remote browser access is not reachable from another device yet. Configure the DSH Web public URL behind HTTPS and a trusted host first. This plugin keeps that connection untouched; it does not replace DSH’s own remote-access setup.' }))
-      parts.push(h('p', { class: 'faint small', text: `Status: ${remote.availability || 'unavailable'}${remote.reason ? ` · ${remote.reason}` : ''}` }))
+      parts.push(h('p', { class: 'muted small', text: t('DSH remote browser access is not reachable from another device yet. Configure the DSH Web public URL behind HTTPS and a trusted host first. This plugin keeps that connection untouched; it does not replace DSH’s own remote-access setup.') }))
+      parts.push(h('p', { class: 'faint small', text: t('Status: {status}', { status: remote.availability || 'unavailable' }) + (remote.reason ? ` · ${remote.reason}` : '') }))
     }
 
     if (remote.dshWebUrl) {
@@ -1928,7 +1991,7 @@
           href: remote.dshWebUrl,
           target: '_blank',
           rel: 'noreferrer',
-        }, 'Open full DSH on this computer'),
+        }, t('Open full DSH on this computer')),
       ))
     }
     if (state.remoteError) {
@@ -1936,7 +1999,7 @@
     }
 
     return h('div', { class: 'card' },
-      h('h2', { class: 'card-title', text: 'DSH full web remote access' }),
+      h('h2', { class: 'card-title', text: t('DSH full web remote access') }),
       ...parts,
     )
   }
@@ -1946,65 +2009,72 @@
     if (!info) return renderAdminError()
     const urls = info.urls || {}
     const urlsList = [
-      ['On this computer', urls.localUrl],
-      ['Admin', urls.adminUrl],
-      ...(urls.lanUrls || []).map(url => ['Local network', url]),
+      [t('On this computer'), urls.localUrl],
+      [t('Admin'), urls.adminUrl],
+      ...(urls.lanUrls || []).map(url => [t('Local network'), url]),
     ].filter(([, value]) => value)
 
     const deviceRows = (info.devices || []).map(device => h('div', { class: 'device-row' },
       h('div', { class: 'device-main' },
         h('div', { class: 'device-name', text: device.name }),
-        h('div', { class: 'device-meta', text: `Paired ${formatDateTime(device.createdAt)}${device.lastUsedAt ? ` · Last seen ${formatDateTime(device.lastUsedAt)}` : ''} · Expires ${formatDateTime(device.expiresAt)}` }),
+        h('div', { class: 'device-meta', text: [
+          t('Paired {time}', { time: formatDateTime(device.createdAt) }),
+          ...(device.lastUsedAt ? [t('Last seen {time}', { time: formatDateTime(device.lastUsedAt) })] : []),
+          t('Expires {time}', { time: formatDateTime(device.expiresAt) }),
+        ].join(' · ') }),
       ),
       h('button', {
         class: 'btn btn-danger btn-small',
         type: 'button',
         onClick: () => void revokeDevice(device),
-      }, 'Revoke'),
+      }, t('Revoke')),
     ))
 
     const pairCard = h('div', { class: 'card pair-card' },
-      h('h2', { class: 'card-title', text: 'Pair an H5 browser' }),
-      h('p', { class: 'muted small', text: 'Scan a QR below, or open H5 on this computer and enter this code.' }),
+      h('h2', { class: 'card-title', text: t('Pair an H5 browser') }),
+      h('p', { class: 'muted small', text: t('Scan a QR below, or open H5 on this computer and enter this code.') }),
       h('div', { class: 'pair-code', id: 'pair-code', text: info.pairing.code }),
-      h('div', { class: 'pair-expiry', id: 'pair-expiry', text: `Expires in ${formatRemaining(info.pairing.expiresAt)}` }),
+      h('div', { class: 'pair-expiry', id: 'pair-expiry', text: t('Expires in {time}', { time: formatRemaining(info.pairing.expiresAt) }) }),
       h('div', { class: 'form-actions', style: { justifyContent: 'center' } },
-        h('button', { class: 'btn btn-small', type: 'button', onClick: () => void rotatePairing() }, 'New code'),
+        h('button', { class: 'btn btn-small', type: 'button', onClick: () => void rotatePairing() }, t('New code')),
       ),
     )
 
     const addressCard = h('div', { class: 'card' },
-      h('h2', { class: 'card-title', text: 'Where to open H5' }),
-      h('p', { class: 'muted small', text: 'Use a local-network address from a phone on the same Wi-Fi. For access from anywhere, connect this computer to a hub and open the hub address instead.' }),
+      h('h2', { class: 'card-title', text: t('Where to open H5') }),
+      h('p', { class: 'muted small', text: t('Use a local-network address from a phone on the same Wi-Fi. For access from anywhere, connect this computer to a hub and open the hub address instead.') }),
       h('div', { class: 'url-list' },
         ...urlsList.map(([label, url]) => h('div', { class: 'url-item' },
           h('code', { title: url, text: url }),
-          h('button', { class: 'copy-btn', type: 'button', onClick: () => void copyText(url, label) }, 'Copy'),
+          h('button', { class: 'copy-btn', type: 'button', onClick: () => void copyText(url, label) }, t('Copy')),
         )),
       ),
-      h('p', { class: 'kbd-note', text: `Bind: ${urls.bind || '0.0.0.0'} · Port: ${urls.port || '—'} · Admin is restricted to this computer.` }),
+      h('p', { class: 'kbd-note', text: t('Bind: {bind} · Port: {port} · Admin is restricted to this computer.', {
+        bind: urls.bind || '0.0.0.0',
+        port: urls.port || '—',
+      }) }),
     )
 
     const devicesCard = h('div', { class: 'card' },
-      h('h2', { class: 'card-title', text: `Paired browsers${info.devices?.length ? ` · ${info.devices.length}` : ''}` }),
-      h('p', { class: 'muted small', text: 'A paired browser can read sessions, send prompts and stop runs on this computer. Revoke any browser you no longer trust.' }),
-      deviceRows.length ? h('div', { class: 'device-list' }, ...deviceRows) : h('p', { class: 'faint small', style: { marginTop: '10px' }, text: 'No browser is paired yet.' }),
+      h('h2', { class: 'card-title', text: info.devices?.length ? t('Paired browsers · {count}', { count: info.devices.length }) : t('Paired browsers') }),
+      h('p', { class: 'muted small', text: t('A paired browser can read sessions, send prompts and stop runs on this computer. Revoke any browser you no longer trust.') }),
+      deviceRows.length ? h('div', { class: 'device-list' }, ...deviceRows) : h('p', { class: 'faint small', style: { marginTop: '10px' }, text: t('No browser is paired yet.') }),
     )
 
     const hub = info.hub || {}
     const hubStatus = hub.connected
-      ? h('span', { class: 'badge success' }, h('span', { class: 'dot green' }), 'Connected')
+      ? h('span', { class: 'badge success' }, h('span', { class: 'dot green' }), t('Connected'))
       : hub.configured
-        ? h('span', { class: 'badge warn' }, h('span', { class: 'dot red' }), hub.connecting ? 'Connecting…' : 'Not connected')
-        : h('span', { class: 'badge' }, 'Not configured')
+        ? h('span', { class: 'badge warn' }, h('span', { class: 'dot red' }), hub.connecting ? t('Connecting…') : t('Not connected'))
+        : h('span', { class: 'badge' }, t('Not configured'))
 
     const hubCard = h('div', { class: 'card' },
-      h('h2', { class: 'card-title', text: 'Multi-machine hub' }),
-      h('p', { class: 'muted small', text: 'A hub lets one H5 address list and reach several computers. This computer connects outward, so it needs no public IP.' }),
+      h('h2', { class: 'card-title', text: t('Multi-machine hub') }),
+      h('p', { class: 'muted small', text: t('A hub lets one H5 address list and reach several computers. This computer connects outward, so it needs no public IP.') }),
       h('div', { class: 'hub-status-card', style: { marginTop: '12px' } },
         h('div', { class: 'hub-status-main' },
-          h('div', { class: 'hub-status-title' }, 'Connection ', hubStatus),
-          hub.url ? h('div', { class: 'hub-status-url', text: hub.url }) : h('div', { class: 'hub-status-url', text: 'No hub set' }),
+          h('div', { class: 'hub-status-title' }, t('Connection'), ' ', hubStatus),
+          hub.url ? h('div', { class: 'hub-status-url', text: hub.url }) : h('div', { class: 'hub-status-url', text: t('No hub set') }),
           hub.lastError ? h('div', { class: 'form-error', style: { marginTop: '4px' }, text: hub.lastError }) : null,
         ),
       ),
@@ -2023,7 +2093,7 @@
               body: { url: urlInput.value.trim(), secret: secretInput.value.trim() },
             })
             state.admin = result
-            makeToast('Hub settings saved')
+            makeToast(t('Hub settings saved'))
             if (state.screen === 'admin') {
               root.replaceChildren(renderAdminScreen())
               startAdminCountdown()
@@ -2039,24 +2109,24 @@
         },
       },
         h('div', { class: 'form-row' },
-          h('label', { for: 'hub-url', text: 'Hub URL' }),
+          h('label', { for: 'hub-url', text: t('Hub URL') }),
           h('input', { class: 'input', id: 'hub-url', name: 'hubUrl', type: 'url', placeholder: 'https://hub.example.com', autocomplete: 'off', spellcheck: 'false', value: hub.url || '' }),
         ),
         h('div', { class: 'form-row' },
-          h('label', { for: 'hub-secret', text: 'Hub registration secret' }),
-          h('input', { class: 'input', id: 'hub-secret', name: 'hubSecret', type: 'password', autocomplete: 'new-password', placeholder: hub.secretSet ? 'Saved — leave blank to keep' : 'Same value as the hub server' }),
+          h('label', { for: 'hub-secret', text: t('Hub registration secret') }),
+          h('input', { class: 'input', id: 'hub-secret', name: 'hubSecret', type: 'password', autocomplete: 'new-password', placeholder: hub.secretSet ? t('Saved — leave blank to keep') : t('Same value as the hub server') }),
         ),
         h('div', { class: 'form-error' }),
         h('div', { class: 'form-actions' },
-          hub.configured ? h('button', { class: 'btn btn-ghost', type: 'button', onClick: () => void disconnectHub() }, 'Disconnect') : null,
-          h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save and connect'),
+          hub.configured ? h('button', { class: 'btn btn-ghost', type: 'button', onClick: () => void disconnectHub() }, t('Disconnect')) : null,
+          h('button', { class: 'btn btn-primary', type: 'submit' }, t('Save and connect')),
         ),
       ),
     )
 
     const nameCard = h('div', { class: 'card' },
-      h('h2', { class: 'card-title', text: 'Computer name' }),
-      h('p', { class: 'muted small', text: 'This appears in the H5 and on the hub.' }),
+      h('h2', { class: 'card-title', text: t('Computer name') }),
+      h('p', { class: 'muted small', text: t('This appears in the H5 and on the hub.') }),
       h('form', {
         class: 'add-host',
         onSubmit: async event => {
@@ -2065,7 +2135,7 @@
           try {
             const result = await adminRequest('name', { method: 'POST', body: { name: input.value.trim() } })
             state.admin = result
-            makeToast('Computer name saved')
+            makeToast(t('Computer name saved'))
             if (state.screen === 'admin') {
               root.replaceChildren(renderAdminScreen())
               startAdminCountdown()
@@ -2076,9 +2146,9 @@
         },
       },
         h('div', { class: 'field' },
-          h('input', { class: 'input', name: 'hostName', type: 'text', maxlength: '80', value: info.host.name, 'aria-label': 'Computer name' }),
+          h('input', { class: 'input', name: 'hostName', type: 'text', maxlength: '80', value: info.host.name, 'aria-label': t('Computer name') }),
         ),
-        h('button', { class: 'btn', type: 'submit' }, 'Save'),
+        h('button', { class: 'btn', type: 'submit' }, t('Save')),
       ),
     )
 
@@ -2086,7 +2156,10 @@
       adminHeader(),
       h('main', { class: 'content narrow' },
         h('div', { class: 'admin-section', style: { marginTop: '0' } },
-          h('p', { class: 'muted small', text: `The admin data on this page belongs to ${info.host.name} (${info.host.instanceId}) and can only be read on this computer.` }),
+          h('p', { class: 'muted small', text: t('The admin data on this page belongs to {name} ({id}) and can only be read on this computer.', {
+            name: info.host.name,
+            id: info.host.instanceId,
+          }) }),
         ),
         pairCard,
         renderQuickCard(info),
@@ -2113,12 +2186,12 @@
       if (pairExpiry && state.admin?.pairing) {
         const remaining = state.admin.pairing.expiresAt - Date.now()
         if (remaining <= 0) {
-          pairExpiry.textContent = 'Pairing code expired — refreshing…'
+          pairExpiry.textContent = t('Pairing code expired — refreshing…')
           clearAdminTimers()
           void loadAdmin()
           return
         }
-        pairExpiry.textContent = `Expires in ${formatRemaining(state.admin.pairing.expiresAt)}`
+        pairExpiry.textContent = t('Expires in {time}', { time: formatRemaining(state.admin.pairing.expiresAt) })
       }
       const remoteExpiry = document.getElementById('remote-expiry')
       if (remoteExpiry && state.remoteTicket) {
@@ -2128,7 +2201,7 @@
           rerenderAdmin()
           return
         }
-        remoteExpiry.textContent = `Expires in ${formatRemaining(state.remoteTicket.expiresAt)}`
+        remoteExpiry.textContent = t('Expires in {time}', { time: formatRemaining(state.remoteTicket.expiresAt) })
       }
     }
     update()
@@ -2164,33 +2237,33 @@
       state.admin = result
       root.replaceChildren(renderAdminScreen())
       startAdminCountdown()
-      makeToast('Pairing code replaced')
+      makeToast(t('Pairing code replaced'))
     } catch (error) {
       makeToast(messageOf(error), 'error')
     }
   }
 
   async function revokeDevice(device) {
-    if (!window.confirm(`Revoke ${device.name}? That browser will need to pair again.`)) return
+    if (!window.confirm(t('Revoke {name}? That browser will need to pair again.', { name: device.name }))) return
     try {
       const result = await adminRequest('devices/revoke', { method: 'POST', body: { id: device.id } })
       state.admin = result
       root.replaceChildren(renderAdminScreen())
       startAdminCountdown()
-      makeToast('Browser revoked')
+      makeToast(t('Browser revoked'))
     } catch (error) {
       makeToast(messageOf(error), 'error')
     }
   }
 
   async function disconnectHub() {
-    if (!window.confirm('Disconnect this computer from its hub?')) return
+    if (!window.confirm(t('Disconnect this computer from its hub?'))) return
     try {
       const result = await adminRequest('hub', { method: 'POST', body: { url: '', secret: '' } })
       state.admin = result
       root.replaceChildren(renderAdminScreen())
       startAdminCountdown()
-      makeToast('Hub disconnected')
+      makeToast(t('Hub disconnected'))
     } catch (error) {
       makeToast(messageOf(error), 'error')
     }
@@ -2211,9 +2284,9 @@
         document.execCommand('copy')
         area.remove()
       }
-      makeToast(`${label} copied`)
+      makeToast(t('{label} copied', { label }))
     } catch {
-      makeToast('Could not copy automatically; long-press the address to copy.', 'error')
+      makeToast(t('Could not copy automatically; long-press the address to copy.'), 'error')
     }
   }
 

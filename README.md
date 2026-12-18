@@ -1,5 +1,7 @@
 # DSH-AT
 
+English | [简体中文](README.zh-CN.md)
+
 DSH-AT is an independent H5 client and multi-machine hub for DeepSeek Harness, inspired by the AI-HUB mobile plugin.
 
 Repository: <https://github.com/RelyYao/DSH-AT> · Plugin id: `dsh-at` · Local state: `~/.dsh/dsh-at/state.json`
@@ -10,6 +12,7 @@ Repository: <https://github.com/RelyYao/DSH-AT> · Plugin id: `dsh-at` · Local 
 4. **Keep DSH remote access** — DSH's own remote connection stays in place. When it is reachable from another device, the setup page can create a one-use login QR for the complete DSH web UI.
 5. **Account-area entry** — the plugin adds an icon beside the account launcher. Clicking it opens the H5 setup page with the current QR codes.
 6. **No dead end** — the setup page has a **Back to DSH** action, and an H5 opened from DSH keeps a **DSH** link back to the host. It works even when the entry opens in the same window.
+7. **Bilingual UI** — the H5 and setup screens follow the browser language and include a **中文 / EN** switch in the top bar. Plugin metadata is localized for both languages.
 
 It is a DeepSeek Harness plugin plus a small standalone hub server. It is not a native app.
 
@@ -247,6 +250,7 @@ entry into the current window, use **Back to DSH** on the setup page.
   - hashed device tokens;
   - hub URL and secret.
 - H5 source: `web/`.
+- H5 translations: `web/i18n.js` (`en` source strings plus the `zh` catalogue).
 - Host entry: `index.js`.
 - Client entry beside the account launcher: `client.js`.
 - Host HTTP server: `lib/server.js`.
