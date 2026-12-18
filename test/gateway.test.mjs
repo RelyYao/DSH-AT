@@ -152,3 +152,23 @@ test('search, rename, and fork use the Session gateway request shapes', async ()
   assert.deepEqual(byMethod('fork').args, { request: { sessionId: 's1', atSeq: 42 } })
   await assert.rejects(() => gateway.renameSession('s1', ' '), error => error.code === 'bad-title')
 })
+
+test('disabled content search is surfaced as a stable, non-fatal host capability error', async () => {
+  const gateway = createGateway({
+    get(name) {
+      if (name !== 'typertGateway') return null
+      return {
+        async invoke() {
+          throw Object.assign(
+            new Error('session search is disabled: this deployment configures the session-query index with openAt "never"'),
+            { code: 'SESSION_QUERY_SEARCH_DISABLED' },
+          )
+        },
+      }
+    },
+  })
+  await assert.rejects(
+    () => gateway.searchSessions('hello'),
+    error => error.code === 'session-search-unavailable' && error.status === 409,
+  )
+})

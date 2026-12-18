@@ -213,6 +213,7 @@ export const ZH_STRINGS = {
   "No matching conversations": "没有匹配的对话",
   "Try a different keyword.": "换一个关键词试试。",
   "Start a new conversation to see it here.": "开始一个新对话后，它会出现在这里。",
+  "Content search is disabled on this computer; showing title matches.": "这台电脑未启用内容搜索，当前按标题筛选。",
   "What can I help you with?": "有什么可以帮你？",
   "Continue your DeepSeek Harness work from this H5.": "通过 H5 继续这台电脑上的 DeepSeek Harness 工作。",
   "Message DeepSeek Harness": "给 DeepSeek Harness 发消息",

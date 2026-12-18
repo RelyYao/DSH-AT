@@ -3008,3 +3008,10 @@ body.app-mode #view {
 #toast-root {
   z-index: 110;
 }
+
+.sidebar-search-note {
+  padding: 0 10px 6px;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.4;
+}

@@ -11,7 +11,7 @@ function tempHome() {
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
 }
 
-function fixture({ remoteAvailable = true } = {}) {
+function fixture({ remoteAvailable = true, searchError = null } = {}) {
   const { dir, cleanup } = tempHome()
   const store = createStore({ home: dir })
   const calls = []
@@ -42,6 +42,7 @@ function fixture({ remoteAvailable = true } = {}) {
     },
     async searchSessions(query) {
       calls.push(`searchSessions:${query}`)
+      if (searchError) throw searchError
       return { items: [{ id: 's1', snippet: 'Alpha hit' }], hasMore: false }
     },
   }
@@ -121,6 +122,24 @@ test('session search combines content hits with session metadata', async () => {
       running: false,
       snippet: 'Alpha hit',
     })
+  } finally {
+    cleanup()
+  }
+})
+
+test('session search falls back to title and workspace matches when content search is disabled', async () => {
+  const error = Object.assign(new Error('session content search is not enabled on this host'), {
+    code: 'session-search-unavailable',
+    status: 409,
+  })
+  const { api, cleanup } = fixture({ searchError: error })
+  try {
+    const result = await api.searchSessions({ query: 'alpha' })
+    assert.equal(result.ok, true)
+    assert.equal(result.mode, 'titles')
+    assert.equal(result.items.length, 1)
+    assert.equal(result.items[0].title, 'Alpha')
+    assert.equal(result.items[0].snippet, '')
   } finally {
     cleanup()
   }

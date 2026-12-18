@@ -556,6 +556,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
     searchError: '',
     searchQuery: '',
     searchSeq: 0,
+    searchMode: 'content',
     sidebarOpen: false,
     creatingSession: false,
     sessionTitle: '',
@@ -1379,6 +1380,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
       state.searchHasMore = false
       state.searchError = ''
       state.searchLoading = false
+      state.searchMode = 'content'
       renderSidebarSessions()
       return
     }
@@ -1387,6 +1389,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
       state.searchHasMore = false
     }
     state.searchQuery = trimmed
+    state.searchMode = 'content'
     state.searchError = ''
     state.searchLoading = true
     renderSidebarSessions()
@@ -1403,6 +1406,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
       if (seq !== state.searchSeq || state.sessionQuery.trim() !== query) return
       state.searchResults = Array.isArray(payload.items) ? payload.items : []
       state.searchHasMore = payload.hasMore === true
+      state.searchMode = payload.mode === 'titles' ? 'titles' : 'content'
       state.searchError = ''
     } catch (error) {
       if (seq !== state.searchSeq || state.sessionQuery.trim() !== query) return
@@ -1519,6 +1523,12 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
         return
       }
       container.appendChild(h('div', { class: 'sidebar-section-label', text: t('Search results') }))
+      if (state.searchMode === 'titles') {
+        container.appendChild(h('div', {
+          class: 'sidebar-search-note',
+          text: t('Content search is disabled on this computer; showing title matches.'),
+        }))
+      }
       for (const item of state.searchResults) container.appendChild(searchResultRow(item))
       return
     }
@@ -1834,6 +1844,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
     state.searchQuery = ''
     state.searchError = ''
     state.searchLoading = false
+    state.searchMode = 'content'
     state.searchSeq += 1
     data.lastScreen = 'chat'
     data.lastSession[machine.key] = sessionId
