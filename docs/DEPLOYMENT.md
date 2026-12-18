@@ -32,6 +32,8 @@ cd /opt/dsh-at
 sudo npm ci --omit=dev
 
 sudo useradd --system --home /opt/dsh-at --shell /usr/sbin/nologin dsh-at 2>/dev/null || true
+sudo chown -R root:dsh-at /opt/dsh-at
+sudo chmod -R g+rX /opt/dsh-at
 sudo install -d -m 700 /etc/dsh-at
 ```
 
@@ -104,6 +106,8 @@ On each computer that runs DeepSeek Harness:
 ```sh
 cd /opt/dsh-at
 sudo rsync -a --delete --exclude node_modules --exclude .git /path/to/DSH-AT/ ./
+sudo chown -R root:dsh-at /opt/dsh-at
+sudo chmod -R g+rX /opt/dsh-at
 sudo npm ci --omit=dev
 sudo systemctl restart dsh-at-hub
 ```
@@ -111,6 +115,11 @@ sudo systemctl restart dsh-at-hub
 ## Troubleshooting
 
 - **Service exits immediately**: check `journalctl -u dsh-at-hub -n 80`.
+- **A static file such as `i18n.js` returns 404 while the service is active**:
+  the `dsh-at` service user cannot read the file (for example an upload kept
+  mode `0600`). Restore access with
+  `sudo chown -R root:dsh-at /opt/dsh-at && sudo chmod -R g+rX /opt/dsh-at`,
+  then retry; no restart is required for static files.
 - **Certificate not issued**: confirm DNS points to this server and ports 80/443
   are reachable.
 - **Host remains "Not connected"**: confirm the hub URL starts with `https://`
