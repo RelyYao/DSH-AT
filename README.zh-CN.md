@@ -13,6 +13,8 @@ DSH-AT 是 DeepSeek Harness 的独立 H5 客户端与多机 Hub，灵感来自 A
 5. **账户区域入口** — 插件在账户启动器旁增加图标；点击会打开带当前二维码的 H5 设置页。
 6. **不会无路可回** — 设置页有「返回 DSH」，从 DSH 打开的 H5 也保留「DSH」返回链接；即使入口被强制在当前窗口打开，也能返回。
 7. **中英文界面** — H5 和设置页会跟随浏览器语言，并在顶栏提供「中文 / EN」切换；插件元数据也已本地化。
+8. **DSH Web 风格工作区** — H5 使用左侧工作区/会话侧边栏、会话搜索、机器切换、对话区和底部输入框；会话可从侧边栏重命名和分叉。
+9. **插件同步** — 电脑可以把已安装组合包/插件清单和非敏感 profile 配置上传到 Hub。选择不同机器后合并去重、预览结果，并在本机设置页应用。上传前会移除类似凭据的配置字段。
 
 本插件由 DeepSeek Harness 插件和一个独立的轻量 Hub 服务端组成，不是原生 App。
 
@@ -47,13 +49,15 @@ Hub：
 - 以 `mode: hub` 提供同一套 H5 页面；
 - 在 `/api/aihub/hub/machines` 列出已连接主机；
 - 通过主机的 WebSocket 转发 `/api/aihub/host/:instanceId/api/aihub/v1/*`；
-- 不保存会话内容或主机令牌。
+- 在数据目录中保存用户主动上传的插件同步快照（组合包清单、可寻址插件行、非敏感 profile 配置）；
+- 不保存会话内容、主机令牌或插件私有存储。
 
 H5：
 
 - 每台机器在浏览器里保存一份主机令牌；
 - 可以保存多台直连主机，或 Hub 上的所有主机；
 - 轮询主机会话 API；当前轮次运行时发送的消息会排队；
+- 提供 DSH Web 风格的侧边栏（工作区分组、会话搜索、重命名、分叉）、对话区和输入框；
 - 可以通过 DSH 自带的远程连接登录，跳转到完整的 DSH 网页界面。
 
 设置页：
@@ -61,6 +65,7 @@ H5：
 - 为每个可用 H5 地址生成二维码，二维码中嵌入一次性配对码；
 - 同时显示公网地址、公网 Hub、局域网和本机地址的二维码；
 - 当 DSH 公告的地址可从其他设备访问时，可生成一次性的 DSH 远程连接登录二维码。
+- 使用已配置的 Hub 上传、合并插件快照，并把预览后的合并结果应用到本机。
 
 ## 安装
 
@@ -94,7 +99,8 @@ DSH_AT_PORT=43110
 ```sh
 cd /path/to/DSH-AT
 npm install
-DSH_AT_HUB_SECRET='replace-with-a-long-random-secret' node bin/dsh-at-hub.js --port 43100
+DSH_AT_HUB_SECRET='replace-with-a-long-random-secret' \
+  node bin/dsh-at-hub.js --port 43100 --data-dir /var/lib/dsh-at
 ```
 
 然后在每台电脑上：
@@ -114,6 +120,7 @@ DSH_AT_HUB_SECRET='replace-with-a-long-random-secret' node bin/dsh-at-hub.js --p
 | `DSH_AT_HUB_SECRET` | Hub + 主机 | 必需的共享注册密钥。 |
 | `DSH_AT_HUB_PORT` | Hub | 监听端口，默认 `43100`。 |
 | `DSH_AT_HUB_HOST` | Hub | 绑定地址，默认 `0.0.0.0`。 |
+| `DSH_AT_HUB_DATA_DIR` | Hub | 插件同步快照目录，默认包旁的 `./data`；服务环境建议使用持久路径，例如 `/var/lib/dsh-at`。 |
 | `DSH_AT_HUB_URL` | 主机 | 管理页没有保存 Hub 地址时的回退地址。 |
 | `DSH_AT_BIND` | 主机 | H5 绑定地址，默认 `0.0.0.0`。 |
 | `DSH_AT_PORT` | 主机 | 首选 H5 端口，默认 `43110`。 |
@@ -134,6 +141,10 @@ After=network.target
 [Service]
 WorkingDirectory=/opt/dsh-at
 Environment=DSH_AT_HUB_SECRET=replace-me
+Environment=DSH_AT_HUB_DATA_DIR=/var/lib/dsh-at
+StateDirectory=dsh-at
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/dsh-at
 ExecStart=/usr/bin/node /opt/dsh-at/bin/dsh-at-hub.js --port 43100
 Restart=always
 RestartSec=3
@@ -195,6 +206,9 @@ DSH 没有提供账户菜单内的官方行级扩展点。插件会：
 - 设置页二维码包含当前配对码，属于凭据载体；设置页只在本机可访问，配对成功后配对码会轮换。
 - 完整 DSH 登录二维码使用 DSH 自己的一次性远程连接票据；插件不保存、不记录该票据，只在所有者请求时创建，两分钟后过期。
 - Hub 使用 `DSH_AT_HUB_SECRET` 校验主机注册；主机在 WebSocket 握手时通过 `x-aihub-secret` 请求头发送密钥。
+- 插件同步的上传、列出和合并接口也要求 `x-aihub-secret`；Hub H5 上的浏览器无法读取快照。应用合并结果只能通过本机回环管理接口完成。
+- 插件快照在源电脑和 Hub 上分别做一次清理。`apiKey`、`token`、`secret`、`password`、`authorization`、`cookie`、`credential` 等类似凭据的字段会被移除；`apiKeyEnv`、`tokenFile` 这类引用会保留。合并不会删除本机密钥。
+- 插件同步只包含已安装组合包、可寻址插件行和 profile patch 的显式配置覆盖；不会上传会话内容、插件私有数据库/记忆或密钥。
 - Hub 不保存主机令牌；令牌由主机签发，并在 H5 的 `Authorization` 头中转发。
 - 已配对的浏览器可在该主机上控制会话（读取历史、发送消息、停止运行）。只配对受信任的设备；丢失设备请在主机管理页撤销。
 - 局域网直连使用明文 HTTP，不要在不受信任的网络上使用。请使用 HTTPS 的 Hub 或可信 VPN。
@@ -208,6 +222,7 @@ DSH 没有提供账户菜单内的官方行级扩展点。插件会：
 - 没有重新实现原 AI-HUB 的独立 P2P「远程电脑」主机配对协议；完整网页路径使用 DSH 自带的远程连接。
 - 账户菜单中的 `DSH-AT` 行是尽力而为的方案，因为 DSH 没有官方菜单行 slot；账户启动器旁的侧栏图标是稳定入口。
 - 会话更新使用轮询而非流式；H5 无法回答审批和提问；文件上传、Git、插件管理、定时任务和子代理控制未暴露。
+- 插件同步不会自动在另一台电脑安装本地路径/链接类组合包；版本差异只报告，不会自动升级。它也不同步插件私有状态（记忆、数据库、会话等）。
 
 ## 文件和状态
 
@@ -217,12 +232,16 @@ DSH 没有提供账户菜单内的官方行级扩展点。插件会：
   - 可选的公网 H5 基础地址；
   - 已哈希的设备令牌；
   - Hub 地址和密钥。
+- 插件同步应用前的备份：`$DSH_HOME/dsh-at/plugin-sync-backups/<timestamp>/`，包含应用前的 `cordis.patch.yml` 和 `package.json`。
 - H5 源码：`web/`。
 - H5 翻译：`web/i18n.js`（英文源字符串 + 中文目录）。
 - 主入口：`index.js`。
 - 账户启动器旁的客户端入口：`client.js`。
 - 主机 HTTP 服务：`lib/server.js`。
 - Hub 服务：`lib/hub-server.js`。
+- 插件同步模型与合并规则：`lib/plugin-sync.js`。
+- 宿主插件同步适配：`lib/plugin-sync-host.js`。
+- Hub 插件快照存储：`lib/plugin-sync-store.js`。
 - Hub 入口：`bin/dsh-at-hub.js`。
 - 宿主 gateway 适配：`lib/gateway.js`。
 - 链接与快速配对辅助：`lib/links.js`。
@@ -239,10 +258,13 @@ GET  /api/aihub/v1/status
 POST /api/aihub/v1/pair                    { code, deviceName }
 GET  /api/aihub/v1/me
 GET  /api/aihub/v1/sessions
+GET  /api/aihub/v1/sessions/search?q=...
 POST /api/aihub/v1/session                 创建会话
 GET  /api/aihub/v1/session/events?sessionId=...
 POST /api/aihub/v1/session/prompt          { sessionId, text, mode? }
 POST /api/aihub/v1/session/cancel          { sessionId }
+POST /api/aihub/v1/session/rename          { sessionId, title }
+POST /api/aihub/v1/session/fork            { sessionId, atSeq? }
 POST /api/aihub/v1/remote-ticket           一次性 DSH 完整网页登录票据
 ```
 
@@ -256,6 +278,11 @@ POST /api/aihub/admin/hub                  { url, secret }
 POST /api/aihub/admin/name                 { name }
 POST /api/aihub/admin/public-url           { url }
 POST /api/aihub/admin/remote/ticket        创建一次性 DSH 登录二维码
+GET  /api/aihub/admin/plugin-sync          本机快照摘要与能力
+GET  /api/aihub/admin/plugin-sync/cloud    读取 Hub 上保存的快照
+POST /api/aihub/admin/plugin-sync/upload   上传本机快照
+POST /api/aihub/admin/plugin-sync/preview  { instanceIds } 合并并生成本机变更计划
+POST /api/aihub/admin/plugin-sync/apply    应用已预览的合并
 ```
 
 管理侧 `POST` 必须使用 `Content-Type: application/json`；该服务有意不发送 CORS 头。
@@ -272,6 +299,9 @@ Hub：
 ```text
 GET  /api/aihub/hub/health
 GET  /api/aihub/hub/machines
+GET  /api/aihub/hub/plugin-sync/snapshots   列出已保存快照（主机密钥）
+POST /api/aihub/hub/plugin-sync/snapshots   保存一台机器的快照（主机密钥）
+POST /api/aihub/hub/plugin-sync/merge       合并选中的快照（主机密钥）
 GET  /api/aihub/host/:instanceId/api/aihub/v1/*
 WS   /api/aihub/hub/ws
 ```

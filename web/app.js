@@ -77,6 +77,14 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
     terminal: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>',
     wifi: '<svg viewBox="0 0 24 24"><path d="M3 9a15 15 0 0 1 18 0M6.5 12.5a9.5 9.5 0 0 1 11 0M10 16a4 4 0 0 1 4 0"/><circle cx="12" cy="19.5" r="0.8" fill="currentColor"/></svg>',
     remote: '<svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M12 13V8M9 10.5L12 7.5l3 3"/></svg>',
+    search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>',
+    folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+    menu: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
+    more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1" fill="currentColor" stroke="none"/></svg>',
+    panel: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>',
+    edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
+    fork: '<svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M6 12c0-2 2-4 4-4h3a4 4 0 0 0 5-4"/></svg>',
+    home: '<svg viewBox="0 0 24 24"><path d="M4 10.5L12 4l8 6.5V20a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>',
   }
 
   function svgIcon(name) {
@@ -460,6 +468,28 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
     return payload
   }
 
+  async function searchRemoteSessions(query) {
+    return await apiRequest(
+      state.active,
+      `/sessions/search?q=${encodeURIComponent(query)}`,
+      { timeoutMs: 20_000 },
+    )
+  }
+
+  async function renameRemoteSession(sessionId, title) {
+    return await apiRequest(state.active, '/session/rename', {
+      method: 'POST',
+      body: { sessionId, title },
+    })
+  }
+
+  async function forkRemoteSession(sessionId) {
+    return await apiRequest(state.active, '/session/fork', {
+      method: 'POST',
+      body: { sessionId },
+    })
+  }
+
   function messageOf(error) {
     if (error instanceof ApiError) return error.message
     return String(error?.message || error || t('Something went wrong'))
@@ -468,6 +498,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
   let activeTimer = null
   let chatPolling = false
   let adminCountdown = null
+  let searchDebounce = null
 
   function clearActiveTimer() {
     if (activeTimer) {
@@ -486,7 +517,26 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
   function leaveScreen() {
     clearActiveTimer()
     clearAdminTimers()
+    if (searchDebounce) {
+      clearTimeout(searchDebounce)
+      searchDebounce = null
+    }
     chatPolling = false
+    document.body.classList.remove('app-mode')
+    closeSidebar()
+  }
+
+  function setSidebarOpen(open) {
+    state.sidebarOpen = open === true
+    document.body.classList.toggle('sidebar-open', state.sidebarOpen)
+  }
+
+  function openSidebar() {
+    setSidebarOpen(true)
+  }
+
+  function closeSidebar() {
+    setSidebarOpen(false)
   }
 
   const state = {
@@ -499,8 +549,18 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
     sessionsMachineKey: '',
     sessionsLoading: false,
     sessionsError: '',
+    sessionQuery: '',
+    searchResults: [],
+    searchHasMore: false,
+    searchLoading: false,
+    searchError: '',
+    searchQuery: '',
+    searchSeq: 0,
+    sidebarOpen: false,
+    creatingSession: false,
     sessionTitle: '',
     currentSessionId: '',
+    chatCwd: '',
     entries: [],
     running: false,
     pendingInput: [],
@@ -520,6 +580,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
     remoteTicket: null,
     remoteError: '',
     remoteLoading: false,
+    pluginSync: freshPluginSyncState(),
     returnUrl: INITIAL_RETURN_URL,
   }
 
@@ -1133,78 +1194,504 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
       state.sessions = []
       state.sessionsMachineKey = state.active.key
     }
-    root.replaceChildren(renderSessionsScreen())
-    renderSessionsList()
+    state.sessionQuery = ''
+    state.searchResults = []
+    state.searchQuery = ''
+    state.searchError = ''
+    state.searchLoading = false
+    root.replaceChildren(renderShell(renderHomeMain()))
+    renderSidebarSessions()
     void loadSessions({ initial: true })
   }
 
-  function renderSessionsScreen() {
+  function renderShell(main) {
+    document.body.classList.toggle('sidebar-open', state.sidebarOpen === true)
+    document.body.classList.add('app-mode')
+    return h('div', { class: 'app-shell' },
+      renderSidebar(),
+      h('div', { class: 'sidebar-backdrop', onClick: closeSidebar }),
+      h('main', { class: 'app-main', id: 'app-main' }, main),
+    )
+  }
+
+  function mobileSidebarButton() {
+    return h('button', {
+      class: 'icon-btn mobile-sidebar-toggle',
+      type: 'button',
+      'aria-label': t('Open sidebar'),
+      title: t('Conversations'),
+      onClick: openSidebar,
+    }, svgIcon('panel'))
+  }
+
+  function renderSidebar() {
     const machine = state.active
-    const top = topbar({
-      title: 'DSH-AT',
-      subtitle: machineName(machine),
-      left: brandMark(),
-      right: [
-        dshLink(),
+    return h('aside', { class: 'app-sidebar', id: 'app-sidebar' },
+      h('div', { class: 'sidebar-head' },
+        brand(),
+        h('button', {
+          class: 'icon-btn sidebar-close',
+          type: 'button',
+          'aria-label': t('Close sidebar'),
+          title: t('Close'),
+          onClick: closeSidebar,
+        }, svgIcon('close')),
+      ),
+      h('button', {
+        class: 'sidebar-new-chat js-new-session',
+        type: 'button',
+        onClick: () => void createSession(),
+      }, svgIcon('plus'), h('span', { text: t('New conversation') })),
+      h('div', { class: 'sidebar-search' },
+        svgIcon('search'),
+        h('input', {
+          class: 'sidebar-search-input',
+          id: 'session-search',
+          type: 'search',
+          autocomplete: 'off',
+          spellcheck: 'false',
+          placeholder: t('Search conversations…'),
+          'aria-label': t('Search conversations'),
+          value: state.sessionQuery,
+          onInput: event => onSessionQuery(event.currentTarget.value),
+        }),
+      ),
+      h('button', {
+        class: 'machine-switch',
+        type: 'button',
+        title: t('Switch computer'),
+        onClick: showMachines,
+      },
+        h('span', { class: 'machine-switch-icon' }, svgIcon('computer')),
+        h('span', { class: 'machine-switch-text' },
+          h('strong', { text: machineName(machine) }),
+          h('small', { text: t('Connected') }),
+        ),
+        svgIcon('chevronRight'),
+      ),
+      h('div', { class: 'sidebar-scroll' },
+        h('div', { class: 'sidebar-sessions', id: 'sidebar-sessions' }),
+      ),
+      h('div', { class: 'sidebar-footer' },
+        iconButton('home', t('Home'), showSessions),
         iconButton('remote', t('Open the full DSH web page'), () => void openFullDsh()),
-        iconButton('computers', t('Switch computer'), showMachines),
         ...(ADMIN_ENABLED ? [iconButton('gear', t('Computer setup'), showAdmin)] : []),
         langButton(),
         iconButton('refresh', t('Refresh sessions'), () => void loadSessions({ manual: true })),
-      ].filter(Boolean),
-    })
-    const newChat = h('button', { class: 'btn btn-primary', type: 'button', id: 'new-session', onClick: () => void createSession() },
-      svgIcon('plus'), h('span', { text: t('New conversation') }),
-    )
-    return h('div', { class: 'screen' },
-      top,
-      h('main', { class: 'content narrow' },
-        h('div', { class: 'new-chat-card' }, newChat),
-        h('div', { id: 'sessions-error' }),
-        h('div', { id: 'sessions-list' }),
       ),
     )
   }
 
-  function renderSessionsList() {
-    const container = document.getElementById('sessions-list')
-    if (!container) return
-    const errorContainer = document.getElementById('sessions-error')
-    if (errorContainer) {
-      clearNode(errorContainer)
-      if (state.sessionsError) {
-        errorContainer.appendChild(errorBanner(state.sessionsError, () => void loadSessions({ manual: true })))
+  function renderHomeMain() {
+    const input = h('textarea', {
+      class: 'hero-input',
+      id: 'hero-input',
+      rows: '2',
+      placeholder: t('Message DeepSeek Harness…'),
+      'aria-label': t('Message DeepSeek Harness'),
+      autocomplete: 'off',
+      onInput: event => {
+        autosize(event.currentTarget)
+        updateHeroSend()
+      },
+    })
+    const send = h('button', {
+      class: 'hero-send js-hero-send',
+      id: 'hero-send',
+      type: 'submit',
+      disabled: true,
+      'aria-label': t('Send message'),
+      title: t('Send'),
+    }, svgIcon('send'))
+    const form = h('form', {
+      class: 'hero-composer',
+      onSubmit: event => {
+        event.preventDefault()
+        const text = String(input.value || '').trim()
+        if (text) void createSession(text)
+      },
+    },
+      input,
+      h('div', { class: 'hero-composer-footer' },
+        h('span', { class: 'hero-composer-hint', text: t('Enter to send · Shift+Enter for a new line') }),
+        send,
+      ),
+    )
+    form.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault()
+        if (!send.disabled) form.requestSubmit()
+      }
+    })
+    return h('div', { class: 'screen home-screen' },
+      h('header', { class: 'topbar home-topbar' },
+        h('div', { class: 'topbar-left' },
+          mobileSidebarButton(),
+          h('span', { class: 'mobile-brand' }, brandMark(), h('strong', { text: 'DSH-AT' })),
+        ),
+        h('div', { class: 'topbar-right' }, dshLink(), langButton()),
+      ),
+      h('div', { class: 'home-body' },
+        h('div', { class: 'home-hero' },
+          h('img', { class: 'home-hero-mark', src: '/icon.svg', alt: '' }),
+          h('h1', { text: t('What can I help you with?') }),
+          h('p', { class: 'home-hero-subtitle', text: t('Continue your DeepSeek Harness work from this H5.') }),
+          form,
+        ),
+      ),
+    )
+  }
+
+  function sessionTitle(session) {
+    return session?.title || (session?.blank ? t('New conversation') : t('Conversation'))
+  }
+
+  function updateHeroSend() {
+    const input = document.getElementById('hero-input')
+    const button = document.getElementById('hero-send')
+    if (!input || !button) return
+    button.disabled = state.creatingSession || !String(input.value || '').trim()
+  }
+
+  function setCreatingSession(value) {
+    state.creatingSession = value === true
+    for (const node of document.querySelectorAll('.js-new-session, .js-hero-send')) {
+      node.disabled = state.creatingSession
+    }
+    const input = document.getElementById('hero-input')
+    if (input) input.disabled = state.creatingSession
+    updateHeroSend()
+  }
+
+  function onSessionQuery(value) {
+    const query = String(value || '')
+    state.sessionQuery = query
+    if (searchDebounce) {
+      clearTimeout(searchDebounce)
+      searchDebounce = null
+    }
+    const trimmed = query.trim()
+    state.searchSeq += 1
+    const seq = state.searchSeq
+    if (!trimmed) {
+      state.searchQuery = ''
+      state.searchResults = []
+      state.searchHasMore = false
+      state.searchError = ''
+      state.searchLoading = false
+      renderSidebarSessions()
+      return
+    }
+    if (state.searchQuery !== trimmed) {
+      state.searchResults = []
+      state.searchHasMore = false
+    }
+    state.searchQuery = trimmed
+    state.searchError = ''
+    state.searchLoading = true
+    renderSidebarSessions()
+    searchDebounce = setTimeout(() => {
+      searchDebounce = null
+      void runSessionSearch(trimmed, seq)
+    }, 260)
+  }
+
+  async function runSessionSearch(query, seq) {
+    if ((state.screen !== 'sessions' && state.screen !== 'chat') || !state.active?.token) return
+    try {
+      const payload = await searchRemoteSessions(query)
+      if (seq !== state.searchSeq || state.sessionQuery.trim() !== query) return
+      state.searchResults = Array.isArray(payload.items) ? payload.items : []
+      state.searchHasMore = payload.hasMore === true
+      state.searchError = ''
+    } catch (error) {
+      if (seq !== state.searchSeq || state.sessionQuery.trim() !== query) return
+      if (error instanceof ApiError && error.status === 401) {
+        handleAuthLost(error)
+        return
+      }
+      state.searchResults = []
+      state.searchError = messageOf(error)
+    } finally {
+      if (seq === state.searchSeq && state.searchQuery.trim() === query) {
+        state.searchLoading = false
+        renderSidebarSessions()
       }
     }
-    clearNode(container)
-    if (state.sessionsLoading && state.sessions.length === 0) {
-      container.appendChild(h('div', { class: 'empty-state' },
-        h('span', { class: 'spinner' }),
-        h('strong', { text: t('Loading conversations') }),
-        h('p', { text: t('Reading sessions from this computer.') }),
-      ))
-      return
-    }
-    if (!state.sessions.length) {
-      container.appendChild(emptyState('conversation', t('No conversations yet'), t('Start a new conversation, or pick an existing session from the computer after it appears here.')))
-      return
-    }
-    container.appendChild(h('div', { class: 'section-title' }, t('Conversations · {count}', { count: state.sessions.length })))
-    const list = h('div', { class: 'list' })
+  }
+
+  function groupedSessions() {
+    const groups = new Map()
     for (const session of state.sessions) {
-      list.appendChild(h('button', { class: 'session', type: 'button', onClick: () => openChat(state.active, session.id) },
-        h('div', { class: 'session-main' },
-          h('div', { class: 'session-title' },
-            session.running ? h('span', { class: 'dot green', 'aria-label': t('running') }) : null,
-            h('span', { class: 'session-title-text', text: session.title || (session.blank ? t('New conversation') : t('Conversation')) }),
-          ),
-          h('div', { class: 'session-meta', text: session.cwd ? basename(session.cwd) : t('No project folder') }),
-        ),
-        h('div', { class: 'session-time', text: formatTime(session.updatedAt) }),
-        h('div', { class: 'session-chevron' }, svgIcon('chevronRight')),
-      ))
+      if (!session || !session.id) continue
+      if (session.blank) continue
+      const key = session.cwd || ''
+      if (!groups.has(key)) groups.set(key, { key, label: key ? basename(key) : t('No project folder'), sessions: [] })
+      groups.get(key).sessions.push(session)
     }
-    container.appendChild(list)
+    const list = [...groups.values()]
+    for (const group of list) {
+      group.sessions.sort((left, right) => {
+        if (Boolean(left.running) !== Boolean(right.running)) return left.running ? -1 : 1
+        return (right.updatedAt || 0) - (left.updatedAt || 0)
+      })
+      group.updatedAt = group.sessions[0]?.updatedAt || 0
+    }
+    return list.sort((left, right) => (right.updatedAt || 0) - (left.updatedAt || 0))
+  }
+
+  function sessionRow(session, { active = false } = {}) {
+    return h('div', {
+      class: `session-row ${active ? 'active' : ''}`.trim(),
+      role: 'button',
+      tabindex: '0',
+      title: sessionTitle(session),
+      onClick: () => openChat(state.active, session.id),
+      onKeydown: event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          openChat(state.active, session.id)
+        }
+      },
+    },
+      h('span', { class: 'session-indicator' },
+        session.running
+          ? h('span', { class: 'spinner small', 'aria-label': t('running') })
+          : svgIcon('conversation'),
+      ),
+      h('span', { class: 'session-row-title', text: sessionTitle(session) }),
+      h('span', { class: 'session-row-time', text: formatTime(session.updatedAt) }),
+      h('button', {
+        class: 'session-more',
+        type: 'button',
+        'aria-label': t('Conversation actions'),
+        title: t('Conversation actions'),
+        onClick: event => {
+          event.stopPropagation()
+          openSessionActions(session)
+        },
+      }, svgIcon('more')),
+    )
+  }
+
+  function searchResultRow(item) {
+    const title = item.title || t('Conversation')
+    return h('button', {
+      class: 'search-result',
+      type: 'button',
+      onClick: () => openChat(state.active, item.id),
+    },
+      h('span', { class: 'search-result-title', text: title }),
+      h('span', { class: 'search-result-meta' },
+        h('span', { class: 'search-result-workspace', text: item.cwd ? basename(item.cwd) : t('No project folder') }),
+        h('span', { class: 'search-result-snippet', text: item.snippet || '' }),
+      ),
+    )
+  }
+
+  function renderSidebarSessions() {
+    const container = document.getElementById('sidebar-sessions')
+    if (!container) return
+    clearNode(container)
+    const query = state.sessionQuery.trim()
+    if (query) {
+      if (state.searchLoading && state.searchResults.length === 0) {
+        container.appendChild(h('div', { class: 'sidebar-empty' },
+          h('span', { class: 'spinner small' }),
+          h('span', { text: t('Searching…') }),
+        ))
+        return
+      }
+      if (state.searchError) {
+        container.appendChild(errorBanner(state.searchError, () => {
+          state.searchSeq += 1
+          state.searchLoading = true
+          renderSidebarSessions()
+          void runSessionSearch(query, state.searchSeq)
+        }))
+        return
+      }
+      if (!state.searchResults.length) {
+        container.appendChild(h('div', { class: 'sidebar-empty' },
+          h('strong', { text: t('No matching conversations') }),
+          h('span', { text: t('Try a different keyword.') }),
+        ))
+        return
+      }
+      container.appendChild(h('div', { class: 'sidebar-section-label', text: t('Search results') }))
+      for (const item of state.searchResults) container.appendChild(searchResultRow(item))
+      return
+    }
+    if (state.sessionsError) {
+      container.appendChild(errorBanner(state.sessionsError, () => void loadSessions({ manual: true })))
+    }
+    if (state.sessionsLoading && state.sessions.length === 0) {
+      container.appendChild(h('div', { class: 'sidebar-empty' },
+        h('span', { class: 'spinner small' }),
+        h('span', { text: t('Loading conversations') }),
+      ))
+      return
+    }
+    const groups = groupedSessions()
+    if (!groups.length) {
+      container.appendChild(h('div', { class: 'sidebar-empty' },
+        h('strong', { text: t('No conversations yet') }),
+        h('span', { text: t('Start a new conversation to see it here.') }),
+      ))
+      return
+    }
+    for (const group of groups) {
+      const section = h('div', { class: 'workspace-group' },
+        h('div', { class: 'workspace-heading' },
+          svgIcon('folder'),
+          h('span', { class: 'workspace-heading-label', text: group.label }),
+          h('span', { class: 'workspace-heading-count', text: String(group.sessions.length) }),
+        ),
+      )
+      for (const session of group.sessions) {
+        section.appendChild(sessionRow(session, {
+          active: state.screen === 'chat' && state.currentSessionId === session.id,
+        }))
+      }
+      container.appendChild(section)
+    }
+  }
+
+  function openSessionActions(session) {
+    const title = sessionTitle(session)
+    const close = () => closeDialog()
+    const dialog = h('div', {
+      class: 'dialog dialog-backdrop-inner session-action-dialog',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-labelledby': 'session-action-title',
+    },
+      h('div', { class: 'dialog-head' },
+        h('div', null,
+          h('h2', { class: 'dialog-title', id: 'session-action-title', text: title }),
+          h('p', { class: 'dialog-subtitle', text: session.cwd ? basename(session.cwd) : t('No project folder') }),
+        ),
+        iconButton('close', t('Close'), close),
+      ),
+      h('div', { class: 'session-action-list' },
+        h('button', {
+          class: 'session-action',
+          type: 'button',
+          onClick: () => {
+            close()
+            openRenameDialog(session)
+          },
+        }, svgIcon('edit'), h('span', { text: t('Rename') })),
+        h('button', {
+          class: 'session-action',
+          type: 'button',
+          onClick: () => {
+            close()
+            void forkSessionAction(session)
+          },
+        }, svgIcon('fork'), h('span', { text: t('Fork') })),
+      ),
+    )
+    const backdrop = h('div', {
+      class: 'dialog-backdrop',
+      onClick: event => { if (event.target === backdrop) close() },
+      onKeydown: event => { if (event.key === 'Escape') close() },
+    }, dialog)
+    modalRoot.replaceChildren(backdrop)
+  }
+
+  function openRenameDialog(session) {
+    const input = h('input', {
+      class: 'input',
+      type: 'text',
+      maxlength: '200',
+      value: session.title || '',
+      'aria-label': t('Conversation title'),
+      placeholder: t('Conversation title'),
+    })
+    const errorNode = h('div', { class: 'form-error', role: 'alert' })
+    const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, t('Save'))
+    const form = h('form', {
+      onSubmit: async event => {
+        event.preventDefault()
+        const title = String(input.value || '').trim()
+        if (!title) {
+          errorNode.textContent = t('Enter a conversation title.')
+          input.focus()
+          return
+        }
+        errorNode.textContent = ''
+        submit.disabled = true
+        submit.replaceChildren(h('span', { class: 'spinner small' }), h('span', { text: ` ${t('Saving…')}` }))
+        try {
+          const result = await renameRemoteSession(session.id, title)
+          const nextTitle = result.title || title
+          const known = state.sessions.find(item => item.id === session.id)
+          if (known) known.title = nextTitle
+          if (state.currentSessionId === session.id) {
+            state.chatTitle = nextTitle
+            updateChatHeader()
+          }
+          renderSidebarSessions()
+          closeDialog()
+          makeToast(t('Conversation renamed'))
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 401) {
+            closeDialog()
+            handleAuthLost(error)
+            return
+          }
+          errorNode.textContent = messageOf(error)
+          submit.disabled = false
+          submit.replaceChildren(t('Save'))
+        }
+      },
+    },
+      h('div', { class: 'field' }, h('label', { for: 'rename-session-input', text: t('Conversation title') }), input),
+      errorNode,
+      h('div', { class: 'dialog-actions' },
+        h('button', { class: 'btn btn-ghost', type: 'button', onClick: closeDialog }, t('Cancel')),
+        submit,
+      ),
+    )
+    input.id = 'rename-session-input'
+    const dialog = h('div', {
+      class: 'dialog dialog-backdrop-inner',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-labelledby': 'rename-title',
+    },
+      h('div', { class: 'dialog-head' },
+        h('div', null,
+          h('h2', { class: 'dialog-title', id: 'rename-title', text: t('Rename conversation') }),
+          h('p', { class: 'dialog-subtitle', text: t('This title appears in the conversation list.') }),
+        ),
+        iconButton('close', t('Close'), closeDialog),
+      ),
+      form,
+    )
+    const backdrop = h('div', {
+      class: 'dialog-backdrop',
+      onClick: event => { if (event.target === backdrop) closeDialog() },
+      onKeydown: event => { if (event.key === 'Escape') closeDialog() },
+    }, dialog)
+    modalRoot.replaceChildren(backdrop)
+    setTimeout(() => { input.focus(); input.select() }, 20)
+  }
+
+  async function forkSessionAction(session) {
+    if (!state.active?.token) return
+    if (!window.confirm(t('Fork this conversation?'))) return
+    try {
+      const result = await forkRemoteSession(session.id)
+      if (!result.sessionId) throw new Error(t('DSH did not return a new conversation'))
+      await loadSessions({ manual: false })
+      openChat(state.active, result.sessionId)
+      makeToast(t('Conversation forked'))
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) handleAuthLost(error)
+      else makeToast(messageOf(error), 'error')
+    }
   }
 
   function scheduleSessionsPoll(delay) {
@@ -1214,32 +1701,26 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
   }
 
   async function loadSessions({ initial = false, manual = false } = {}) {
-    if (state.screen !== 'sessions' || !state.active?.token) return
+    if ((state.screen !== 'sessions' && state.screen !== 'chat') || !state.active?.token) return
     if (initial || state.sessions.length === 0) state.sessionsLoading = true
-    if (initial) renderSessionsList()
+    if (initial) renderSidebarSessions()
     const machine = state.active
-    if (manual) {
-      const refreshButton = document.querySelector('.topbar-right .icon-btn:last-child')
-      refreshButton?.classList.add('spinning')
-    }
     try {
       const payload = await apiRequest(machine, '/sessions', { timeoutMs: 25_000 })
-      if (state.screen !== 'sessions' || state.active?.key !== machine.key) return
+      if ((state.screen !== 'sessions' && state.screen !== 'chat') || state.active?.key !== machine.key) return
       state.sessions = Array.isArray(payload.items) ? payload.items : []
       state.sessionsError = ''
       state.sessionsLoading = false
-      renderSessionsList()
+      renderSidebarSessions()
     } catch (error) {
-      if (state.screen !== 'sessions' || state.active?.key !== machine.key) return
+      if ((state.screen !== 'sessions' && state.screen !== 'chat') || state.active?.key !== machine.key) return
       state.sessionsLoading = false
       if (error instanceof ApiError && error.status === 401) {
         handleAuthLost(error)
         return
       }
       state.sessionsError = messageOf(error)
-      renderSessionsList()
-    } finally {
-      if (manual) document.querySelector('.topbar-right .icon-btn:last-child')?.classList.remove('spinning')
+      renderSidebarSessions()
     }
     if (state.screen === 'sessions') {
       scheduleSessionsPoll(document.hidden ? 8000 : 5000)
@@ -1253,31 +1734,55 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
     showMachines()
   }
 
-  async function createSession() {
-    if (!state.active?.token) return
-    const button = document.getElementById('new-session')
-    if (button) {
-      button.disabled = true
-      button.replaceChildren(h('span', { class: 'spinner small' }), h('span', { text: ` ${t('Creating…')}` }))
-    }
+  async function createSession(initialText = '') {
+    if (!state.active?.token || state.creatingSession) return
+    const text = String(initialText || '').trim()
+    setCreatingSession(true)
     try {
       const payload = await apiRequest(state.active, '/session', { method: 'POST', body: {} })
+      if (!payload.sessionId) throw new Error(t('DSH did not return a new conversation'))
       if (state.screen === 'sessions' && state.active) {
         await loadSessions({ manual: false })
       }
-      if (payload.sessionId) openChat(state.active, payload.sessionId)
+      if (!state.sessions.some(item => item.id === payload.sessionId)) {
+        state.sessions.push({
+          id: payload.sessionId,
+          title: '',
+          cwd: '',
+          updatedAt: Date.now(),
+          running: false,
+          blank: true,
+        })
+        renderSidebarSessions()
+      }
+      let promptError = ''
+      if (text) {
+        try {
+          await apiRequest(state.active, '/session/prompt', {
+            method: 'POST',
+            body: {
+              sessionId: payload.sessionId,
+              text,
+              clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            },
+          })
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 401) {
+            handleAuthLost(error)
+            return
+          }
+          promptError = messageOf(error)
+        }
+      }
+      openChat(state.active, payload.sessionId)
+      if (promptError) makeToast(promptError, 'error')
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         handleAuthLost(error)
       } else {
         makeToast(messageOf(error), 'error')
       }
-    } finally {
-      if (button) {
-        button.disabled = false
-        button.replaceChildren(svgIcon('plus'), h('span', { text: t('New conversation') }))
-      }
-    }
+    } finally { setCreatingSession(false) }
   }
 
   /**
@@ -1311,7 +1816,9 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
     setActive(machine)
     state.screen = 'chat'
     state.currentSessionId = sessionId
-    state.chatTitle = state.sessions.find(item => item.id === sessionId)?.title || ''
+    const known = state.sessions.find(item => item.id === sessionId)
+    state.chatTitle = known?.title || ''
+    state.chatCwd = known?.cwd || ''
     state.entries = []
     state.running = false
     state.pendingInput = []
@@ -1322,10 +1829,17 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
     state.chatSignature = ''
     state.forceScroll = true
     state.sending = false
+    state.sessionQuery = ''
+    state.searchResults = []
+    state.searchQuery = ''
+    state.searchError = ''
+    state.searchLoading = false
+    state.searchSeq += 1
     data.lastScreen = 'chat'
     data.lastSession[machine.key] = sessionId
     saveData()
-    root.replaceChildren(renderChatScreen())
+    root.replaceChildren(renderShell(renderChatScreen()))
+    renderSidebarSessions()
     updateChatHeader()
     renderMessages({ initial: true })
     if (!state.chatTitle) {
@@ -1338,10 +1852,13 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
             state.sessions = payload.items
             state.sessionsMachineKey = machineRef.key
             const found = payload.items.find(item => item.id === sessionRef)
+            if (found?.cwd) state.chatCwd = found.cwd
             if (found?.title && found.title !== state.chatTitle) {
               state.chatTitle = found.title
+              if (found) found.blank = false
               updateChatHeader()
             }
+            renderSidebarSessions()
           }
         })
         .catch(() => {})
@@ -1351,9 +1868,11 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
 
   function renderChatScreen() {
     const machine = state.active
+    const currentSession = state.sessions.find(item => item.id === state.currentSessionId)
+      || { id: state.currentSessionId, title: state.chatTitle, cwd: state.chatCwd }
     const top = h('header', { class: 'topbar chat-topbar' },
       h('div', { class: 'topbar-left' },
-        iconButton('back', t('Back to conversations'), () => { showSessions() }),
+        mobileSidebarButton(),
         h('div', { class: 'topbar-title' },
           h('strong', { id: 'chat-title', text: state.chatTitle || t('Conversation') }),
           h('small', { id: 'chat-subtitle', text: machineName(machine) }),
@@ -1361,6 +1880,8 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
       ),
       h('div', { class: 'topbar-right' },
         dshLink(),
+        iconButton('remote', t('Open the full DSH web page'), () => void openFullDsh()),
+        iconButton('more', t('Conversation actions'), () => openSessionActions(currentSession)),
         langButton(),
         h('button', {
           class: 'icon-btn filled danger',
@@ -1457,7 +1978,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
     const hint = document.getElementById('chat-hint')
     const input = document.getElementById('chat-input')
     if (title) title.textContent = state.chatTitle || t('Conversation')
-    let status = machineName(state.active)
+    let status = [state.chatCwd ? basename(state.chatCwd) : '', machineName(state.active)].filter(Boolean).join(' · ')
     if (state.running) status += ` · ${t('Running')}`
     if (state.pendingInput.includes('approval')) status += ` · ${t('Approval needed')}`
     else if (state.pendingInput.includes('question')) status += ` · ${t('Question pending')}`
@@ -1549,6 +2070,10 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
       if (entry.text) bubble.appendChild(renderText(entry.text))
       if (entry.truncated) bubble.appendChild(h('div', { class: 'truncated-note', text: t('Reply shortened in this view.') }))
       return h('div', { class: 'message assistant', 'aria-label': t('Assistant') },
+        h('div', { class: 'message-role' },
+          h('img', { class: 'message-role-mark', src: '/icon.svg', alt: '' }),
+          h('span', { text: t('Assistant') }),
+        ),
         bubble,
       )
     }
@@ -1693,10 +2218,19 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
       state.chatHasMore = payload.hasMore === true
       state.running = payload.state?.running === true
       state.pendingInput = Array.isArray(payload.state?.pendingInput) ? payload.state.pendingInput : []
+      const knownSession = state.sessions.find(item => item.id === sessionId)
+      if (knownSession && knownSession.running !== state.running) {
+        knownSession.running = state.running
+        renderSidebarSessions()
+      }
       if (payload.title && payload.title !== state.chatTitle) {
         state.chatTitle = payload.title
         const known = state.sessions.find(item => item.id === sessionId)
-        if (known) known.title = payload.title
+        if (known) {
+          known.title = payload.title
+          known.blank = false
+        }
+        renderSidebarSessions()
       }
       if (changed) {
         state.chatSignature = signature
@@ -1748,6 +2282,9 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
         autosize(input)
       }
       state.running = true
+      const known = state.sessions.find(item => item.id === state.currentSessionId)
+      if (known) known.running = true
+      renderSidebarSessions()
       updateChatHeader()
       clearActiveTimer()
       scheduleChatPoll(200)
@@ -1783,6 +2320,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
 
   function showAdmin() {
     leaveScreen()
+    state.pluginSync = freshPluginSyncState()
     state.screen = 'admin'
     root.replaceChildren(h('div', { class: 'screen' },
       h('header', { class: 'topbar' },
@@ -1839,6 +2377,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
       state.adminError = ''
       root.replaceChildren(renderAdminScreen())
       startAdminCountdown()
+      void loadPluginSyncState()
     } catch (error) {
       if (state.screen !== 'admin') return
       state.admin = null
@@ -2009,6 +2548,387 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
     )
   }
 
+  function freshPluginSyncState() {
+    return {
+      info: null,
+      cloud: [],
+      cloudError: '',
+      preview: null,
+      previewError: '',
+      result: null,
+      error: '',
+      activity: '',
+      selected: [],
+      installMissing: false,
+    }
+  }
+
+  async function loadPluginSyncState() {
+    const sync = state.pluginSync
+    if (state.screen !== 'admin' || !sync || sync.activity) return
+    sync.activity = 'info'
+    sync.error = ''
+    rerenderAdmin()
+    try {
+      const info = await adminRequest('plugin-sync')
+      if (state.screen !== 'admin' || state.pluginSync !== sync) return
+      sync.info = info
+      sync.error = ''
+    } catch (error) {
+      if (state.screen !== 'admin' || state.pluginSync !== sync) return
+      sync.error = messageOf(error)
+    } finally {
+      if (state.screen === 'admin' && state.pluginSync === sync) {
+        sync.activity = ''
+        rerenderAdmin()
+      }
+    }
+    if (state.screen === 'admin' && state.pluginSync === sync && sync.info?.hubConfigured) {
+      await loadPluginSyncCloud()
+    }
+  }
+
+  async function loadPluginSyncCloud() {
+    const sync = state.pluginSync
+    if (state.screen !== 'admin' || !sync || sync.activity) return
+    sync.activity = 'cloud'
+    sync.cloudError = ''
+    rerenderAdmin()
+    try {
+      const result = await adminRequest('plugin-sync/cloud')
+      if (state.screen !== 'admin' || state.pluginSync !== sync) return
+      sync.cloud = Array.isArray(result.snapshots) ? result.snapshots : []
+      sync.cloudError = ''
+      const known = new Set(sync.cloud.map(item => item.instanceId))
+      sync.selected = [...new Set(sync.selected)].filter(id => known.has(id))
+      if (!sync.selected.length) sync.selected = sync.cloud.map(item => item.instanceId)
+    } catch (error) {
+      if (state.screen !== 'admin' || state.pluginSync !== sync) return
+      sync.cloudError = messageOf(error)
+    } finally {
+      if (state.screen === 'admin' && state.pluginSync === sync) {
+        sync.activity = ''
+        rerenderAdmin()
+      }
+    }
+  }
+
+  async function uploadPluginSnapshot() {
+    const sync = state.pluginSync
+    if (state.screen !== 'admin' || !sync || sync.activity) return
+    sync.activity = 'upload'
+    sync.error = ''
+    sync.preview = null
+    sync.previewError = ''
+    sync.result = null
+    rerenderAdmin()
+    try {
+      const result = await adminRequest('plugin-sync/upload', { method: 'POST', body: {} })
+      if (state.screen !== 'admin' || state.pluginSync !== sync) return
+      if (sync.info && result.snapshot) sync.info.local = result.snapshot
+      sync.cloud = Array.isArray(result.cloud) ? result.cloud : sync.cloud
+      if (result.snapshot?.instanceId) {
+        sync.selected = [...new Set([...sync.selected, result.snapshot.instanceId])]
+      }
+      sync.error = ''
+      makeToast(t('Plugin snapshot uploaded'))
+    } catch (error) {
+      if (state.screen !== 'admin' || state.pluginSync !== sync) return
+      sync.error = messageOf(error)
+    } finally {
+      if (state.screen === 'admin' && state.pluginSync === sync) {
+        sync.activity = ''
+        rerenderAdmin()
+      }
+    }
+  }
+
+  async function previewPluginMerge() {
+    const sync = state.pluginSync
+    if (state.screen !== 'admin' || !sync || sync.activity) return
+    const selected = [...sync.selected]
+    if (!selected.length) {
+      sync.previewError = t('Select at least one machine first.')
+      rerenderAdmin()
+      return
+    }
+    sync.activity = 'preview'
+    sync.previewError = ''
+    sync.result = null
+    rerenderAdmin()
+    try {
+      const result = await adminRequest('plugin-sync/preview', {
+        method: 'POST',
+        body: { instanceIds: selected },
+      })
+      if (state.screen !== 'admin' || state.pluginSync !== sync) return
+      sync.preview = result
+      sync.previewError = ''
+    } catch (error) {
+      if (state.screen !== 'admin' || state.pluginSync !== sync) return
+      sync.preview = null
+      sync.previewError = messageOf(error)
+    } finally {
+      if (state.screen === 'admin' && state.pluginSync === sync) {
+        sync.activity = ''
+        rerenderAdmin()
+      }
+    }
+  }
+
+  async function applyPluginMerge() {
+    const sync = state.pluginSync
+    if (state.screen !== 'admin' || !sync || sync.activity || !sync.preview?.plan) return
+    if (!window.confirm(t('Apply the previewed plugin changes to this computer?'))) return
+    sync.activity = 'apply'
+    sync.error = ''
+    rerenderAdmin()
+    try {
+      const result = await adminRequest('plugin-sync/apply', {
+        method: 'POST',
+        body: {
+          instanceIds: sync.selected,
+          localFingerprint: sync.preview.plan.localFingerprint,
+          mergedFingerprint: sync.preview.plan.mergedFingerprint,
+          installMissing: sync.installMissing === true,
+        },
+      })
+      if (state.screen !== 'admin' || state.pluginSync !== sync) return
+      sync.result = result
+      sync.preview = null
+      if (sync.info && result.local) sync.info.local = result.local
+      sync.error = ''
+      makeToast(t('Plugin sync applied'))
+    } catch (error) {
+      if (state.screen !== 'admin' || state.pluginSync !== sync) return
+      sync.error = messageOf(error)
+    } finally {
+      if (state.screen === 'admin' && state.pluginSync === sync) {
+        sync.activity = ''
+        rerenderAdmin()
+      }
+    }
+  }
+
+  function syncSummary(local) {
+    if (!local) return ''
+    return t('{bundles} bundles · {plugins} plugins · {config} config entries', {
+      bundles: local.stats?.bundles ?? local.bundles ?? 0,
+      plugins: local.stats?.plugins ?? 0,
+      config: local.stats?.config ?? local.configEntries ?? 0,
+    })
+  }
+
+  function syncList(title, values, emptyText) {
+    if (!values?.length) return null
+    return h('div', { class: 'sync-change-group' },
+      h('strong', { text: title }),
+      h('span', { text: values.join(', ') }),
+    )
+  }
+
+  function renderPluginSyncCard() {
+    const sync = state.pluginSync
+    const info = sync?.info
+    const local = info?.local
+    const activity = sync?.activity || ''
+    const busy = Boolean(activity)
+    const body = []
+
+    if (!info) {
+      body.push(h('div', { class: 'empty-state sync-loading' },
+        h('span', { class: busy ? 'spinner small' : 'dot' }),
+        h('strong', { text: activity === 'info' ? t('Reading this computer') : t('Plugin sync') }),
+      ))
+      if (sync?.error) body.push(h('div', { class: 'form-error', role: 'alert', text: sync.error }))
+      return h('div', { class: 'card sync-card' },
+        h('h2', { class: 'card-title', text: t('Plugin sync') }),
+        ...body,
+      )
+    }
+
+    body.push(h('p', { class: 'muted small', text: t('Save this computer’s installed plugins and config to your Hub, then merge snapshots from selected computers and apply the result here.') }))
+    body.push(h('p', { class: 'faint small', text: t('Credential-like config fields are removed before upload; local secrets stay on this computer.') }))
+
+    if (info.localError) {
+      body.push(h('div', { class: 'form-error', role: 'alert', text: info.localError }))
+    } else if (local) {
+      body.push(h('div', { class: 'sync-local' },
+        h('strong', { text: local.name || t('This computer') }),
+        h('span', { text: syncSummary(local) }),
+        local.stats?.redacted
+          ? h('span', { class: 'sync-warning', text: t('Redacted credential fields: {count}', { count: local.stats.redacted }) })
+          : null,
+      ))
+    }
+
+    if (!info.hubConfigured) {
+      body.push(h('p', { class: 'muted small', text: t('Connect this computer to a Hub first. A Hub stores the plugin snapshots used for merging.') }))
+      return h('div', { class: 'card sync-card' },
+        h('h2', { class: 'card-title', text: t('Plugin sync') }),
+        ...body,
+      )
+    }
+
+    if (sync.error) {
+      body.push(h('div', { class: 'form-error', role: 'alert', text: sync.error }))
+    }
+
+    body.push(h('div', { class: 'form-actions sync-actions' },
+      h('button', {
+        class: 'btn btn-primary btn-small',
+        type: 'button',
+        disabled: busy,
+        onClick: () => void uploadPluginSnapshot(),
+      }, activity === 'upload' ? t('Uploading…') : t('Upload snapshot')),
+      h('button', {
+        class: 'btn btn-small',
+        type: 'button',
+        disabled: busy,
+        onClick: () => void loadPluginSyncCloud(),
+      }, activity === 'cloud' ? t('Reading hub…') : t('Refresh cloud')),
+    ))
+
+    if (sync.cloudError) {
+      body.push(h('div', { class: 'form-error', role: 'alert', text: sync.cloudError }))
+    }
+
+    const cloud = Array.isArray(sync.cloud) ? sync.cloud : []
+    if (!cloud.length) {
+      body.push(h('p', { class: 'faint small', text: t('No snapshots on the Hub yet. Upload this computer to start.') }))
+    } else {
+      body.push(h('div', { class: 'sync-machine-list' },
+        ...cloud.map(item => h('label', { class: 'sync-machine' },
+          h('input', {
+            type: 'checkbox',
+            checked: sync.selected.includes(item.instanceId),
+            disabled: busy,
+            onChange: event => {
+              const checked = event.currentTarget.checked
+              sync.selected = checked
+                ? [...new Set([...sync.selected, item.instanceId])]
+                : sync.selected.filter(id => id !== item.instanceId)
+              sync.preview = null
+              sync.previewError = ''
+              sync.result = null
+              rerenderAdmin()
+            },
+          }),
+          h('span', { class: 'sync-machine-main' },
+            h('span', { class: 'sync-machine-name' },
+              h('strong', { text: item.name || item.instanceId }),
+              item.instanceId === local?.instanceId
+                ? h('span', { class: 'badge', text: t('This computer') })
+                : null,
+            ),
+            h('span', { class: 'sync-machine-meta', text: `${formatDateTime(item.updatedAt)} · ${syncSummary(item)}` }),
+          ),
+        )),
+      ))
+    }
+
+    const canPreview = !busy && sync.selected.length > 0
+    body.push(h('div', { class: 'form-actions sync-actions' },
+      h('button', {
+        class: 'btn btn-small',
+        type: 'button',
+        disabled: !canPreview,
+        onClick: () => void previewPluginMerge(),
+      }, activity === 'preview' ? t('Merging…') : t('Preview merge')),
+    ))
+    if (sync.previewError) body.push(h('div', { class: 'form-error', role: 'alert', text: sync.previewError }))
+
+    if (sync.preview?.plan) {
+      const plan = sync.preview.plan
+      const counts = plan.counts || {}
+      const merge = sync.preview.merge || {}
+      const total = (counts.enableBundles || 0) + (counts.disableBundles || 0)
+        + (counts.versionChanges || 0) + (counts.missingBundles || 0)
+        + (counts.pluginChanges || 0) + (counts.configChanges || 0) + (counts.configMissing || 0)
+      const applicable = (counts.enableBundles || 0) + (counts.disableBundles || 0)
+        + (counts.pluginChanges || 0) + (counts.configChanges || 0)
+        + (plan.configMissing || []).filter(item => item.canInsert).length
+        + (sync.installMissing
+          ? (plan.missingBundles || []).filter(item => item.installable).length
+          : 0)
+      body.push(h('div', { class: 'sync-preview' },
+        h('div', { class: 'sync-preview-head' },
+          h('strong', { text: t('Merge preview') }),
+          h('span', { text: t('{sources} sources · {conflicts} conflicts · {redacted} redacted fields', {
+            sources: plan.sources?.length ?? 0,
+            conflicts: merge.conflictCount ?? plan.conflictCount ?? 0,
+            redacted: counts.redacted ?? 0,
+          }) }),
+        ),
+        total === 0
+          ? h('p', { class: 'faint small', text: t('This computer already matches the merge.') })
+          : h('div', { class: 'sync-change-list' },
+            syncList(t('Enable bundles'), plan.bundlesToEnable),
+            syncList(t('Disable bundles'), plan.bundlesToDisable),
+            syncList(t('Version differences'), (plan.versionChanges || []).map(item => `${item.name} (${item.from || '?'} → ${item.to || '?'})`)),
+            syncList(t('Missing bundles'), (plan.missingBundles || []).map(item => item.name)),
+            syncList(t('Plugin rows'), (plan.pluginChanges || []).map(item => `${item.moduleName} (${item.to ? 'on' : 'off'})`)),
+            syncList(t('Config entries'), (plan.configChanges || []).map(item => item.name || item.id)),
+            syncList(t('Missing config rows'), (plan.configMissing || []).map(item => item.name || item.id)),
+          ),
+        (plan.missingBundles || []).some(item => item.installable)
+          ? h('label', { class: 'sync-install' },
+            h('input', {
+              type: 'checkbox',
+              checked: sync.installMissing === true,
+              disabled: busy,
+              onChange: event => {
+                sync.installMissing = event.currentTarget.checked
+                rerenderAdmin()
+              },
+            }),
+            h('span', { text: t('Install missing bundles while applying ({count})', {
+              count: (plan.missingBundles || []).filter(item => item.installable).length,
+            }) }),
+          )
+          : null,
+        (plan.missingBundles || []).some(item => !item.installable)
+          ? h('p', { class: 'faint small', text: t('Bundles without a portable source are not installed automatically.') })
+          : null,
+        (plan.versionChanges || []).length
+          ? h('p', { class: 'faint small', text: t('Version differences are reported, not changed automatically.') })
+          : null,
+        applicable > 0
+          ? h('div', { class: 'form-actions sync-actions' },
+            h('button', {
+              class: 'btn btn-primary btn-small',
+              type: 'button',
+              disabled: busy,
+              onClick: () => void applyPluginMerge(),
+            }, activity === 'apply' ? t('Applying…') : t('Apply preview')),
+          )
+          : null,
+      ))
+    }
+
+    if (sync.result) {
+      const result = sync.result.result || {}
+      const applied = result.applied || sync.result.applied || {}
+      const failed = Array.isArray(result.failed) ? result.failed : []
+      body.push(h('div', { class: 'sync-result' },
+        h('strong', { text: t('Plugin sync applied') }),
+        h('span', { text: t('Installed {installed} · bundles {bundles} · plugins {plugins} · config {config} · failed {failed}', {
+          installed: applied.installed ?? 0,
+          bundles: applied.bundles ?? 0,
+          plugins: applied.plugins ?? 0,
+          config: applied.config ?? 0,
+          failed: applied.failed ?? failed.length,
+        }) }),
+        ...failed.slice(0, 8).map(item => h('span', { class: 'form-error', text: `${item.scope} ${item.target}: ${item.message}` })),
+      ))
+    }
+
+    return h('div', { class: 'card sync-card' },
+      h('h2', { class: 'card-title', text: t('Plugin sync') }),
+      ...body,
+    )
+  }
+
   function renderAdminScreen() {
     const info = state.admin
     if (!info) return renderAdminError()
@@ -2102,6 +3022,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
             if (state.screen === 'admin') {
               root.replaceChildren(renderAdminScreen())
               startAdminCountdown()
+              void loadPluginSyncState()
             }
             if (result.hub?.configured && !result.hub?.connected) {
               setTimeout(() => {
@@ -2173,6 +3094,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
         addressCard,
         devicesCard,
         hubCard,
+        renderPluginSyncCard(),
         nameCard,
       ),
     )
@@ -2268,6 +3190,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
       state.admin = result
       root.replaceChildren(renderAdminScreen())
       startAdminCountdown()
+      void loadPluginSyncState()
       makeToast(t('Hub disconnected'))
     } catch (error) {
       makeToast(messageOf(error), 'error')
@@ -2300,5 +3223,8 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
   if (!(ADMIN_ENABLED && (location.pathname === '/admin' || location.pathname === '/admin/'))) {
     state.quickPair = takeQuickPair()
   }
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && state.sidebarOpen) closeSidebar()
+  })
   void boot()
 })()

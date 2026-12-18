@@ -8,12 +8,13 @@ function usage() {
   return `DSH-AT hub
 
 Usage:
-  dsh-at-hub [--port 43100] [--host 0.0.0.0]
+  dsh-at-hub [--port 43100] [--host 0.0.0.0] [--data-dir ./data]
 
 Environment:
   DSH_AT_HUB_SECRET   required. Same value the host plugin uses. (AIHUB_HUB_SECRET is accepted as a legacy alias.)
   DSH_AT_HUB_PORT     optional. Default 43100.
   DSH_AT_HUB_HOST     optional. Default 0.0.0.0.
+  DSH_AT_HUB_DATA_DIR optional. Plugin-sync snapshot storage (default: ./data).
 
 The hub serves the H5 client and keeps outbound WebSocket connections from
 DeepSeek Harness hosts. Put it behind HTTPS when exposing it to the internet.`
@@ -35,6 +36,7 @@ const manifest = JSON.parse(readFileSync(path.resolve(here, '..', 'package.json'
 const port = Number(valueOf('--port') || process.env.DSH_AT_HUB_PORT || process.env.AIHUB_HUB_PORT || 43100)
 const host = valueOf('--host') || process.env.DSH_AT_HUB_HOST || process.env.AIHUB_HUB_HOST || '0.0.0.0'
 const secret = valueOf('--secret') || process.env.DSH_AT_HUB_SECRET || process.env.AIHUB_HUB_SECRET || ''
+const dataDir = valueOf('--data-dir') || process.env.DSH_AT_HUB_DATA_DIR || path.resolve(here, '..', 'data')
 
 if (!secret) {
   process.stderr.write('error: DSH_AT_HUB_SECRET is required.\n\n')
@@ -51,6 +53,7 @@ const hub = createHubServer({
   host,
   secret,
   version: manifest.version,
+  dataDir,
   log: {
     info: message => console.log(message),
     warn: message => console.warn(message),

@@ -35,13 +35,14 @@ sudo useradd --system --home /opt/dsh-at --shell /usr/sbin/nologin dsh-at 2>/dev
 sudo chown -R root:dsh-at /opt/dsh-at
 sudo chmod -R g+rX /opt/dsh-at
 sudo install -d -m 700 /etc/dsh-at
+sudo install -d -m 700 -o dsh-at -g dsh-at /var/lib/dsh-at
 ```
 
 Create the environment file with a long random shared secret. Keep this file
 private; every host plugin that connects to the hub needs the same value.
 
 ```sh
-sudo sh -c 'umask 077; secret=$(openssl rand -base64 32 | tr -d "\n"); printf "DSH_AT_HUB_HOST=127.0.0.1\nDSH_AT_HUB_PORT=43100\nDSH_AT_HUB_SECRET=%s\n" "$secret" > /etc/dsh-at/hub.env'
+sudo sh -c 'umask 077; secret=$(openssl rand -base64 32 | tr -d "\n"); printf "DSH_AT_HUB_HOST=127.0.0.1\nDSH_AT_HUB_PORT=43100\nDSH_AT_HUB_SECRET=%s\nDSH_AT_HUB_DATA_DIR=/var/lib/dsh-at\n" "$secret" > /etc/dsh-at/hub.env'
 ```
 
 Install and start the service:
@@ -54,8 +55,9 @@ sudo systemctl status dsh-at-hub --no-pager
 ```
 
 The unit runs `/opt/dsh-at/bin/dsh-at-hub.js` as the `dsh-at` user and reads
-`/etc/dsh-at/hub.env`. To inspect the generated secret for entry into each
-host's local admin page:
+`/etc/dsh-at/hub.env`. It uses systemd's `StateDirectory` and an explicit
+`ReadWritePaths=/var/lib/dsh-at` for plugin-sync snapshots. To inspect the
+generated secret for entry into each host's local admin page:
 
 ```sh
 sudo cat /etc/dsh-at/hub.env
@@ -101,6 +103,16 @@ On each computer that runs DeepSeek Harness:
 4. Open the hub H5 and pair that computer with its local six-digit code.
    Each computer keeps its own code and device list.
 
+Plugin sync is optional. From a computer's local setup page, use **Plugin
+sync → Upload snapshot** to save its bundle/plugin inventory and non-secret
+profile config on the hub. Select machines in the same card, preview the
+merge, and apply it locally. Pairing/auth tokens, session content,
+plugin-private storage and credential-like config fields are not uploaded.
+
+The hub stores one JSON file per instance under
+`$DSH_AT_HUB_DATA_DIR/snapshots`. Keep that directory private; it is written
+only by the hub service.
+
 ## Upgrade
 
 ```sh
@@ -109,8 +121,16 @@ sudo rsync -a --delete --exclude node_modules --exclude .git /path/to/DSH-AT/ ./
 sudo chown -R root:dsh-at /opt/dsh-at
 sudo chmod -R g+rX /opt/dsh-at
 sudo npm ci --omit=dev
+sudo install -m 644 /opt/dsh-at/deploy/dsh-at-hub.service /etc/systemd/system/
+sudo install -d -m 700 -o dsh-at -g dsh-at /var/lib/dsh-at
+sudo systemctl daemon-reload
 sudo systemctl restart dsh-at-hub
 ```
+
+Existing installations upgrading from a version without plugin sync must also
+add `DSH_AT_HUB_DATA_DIR=/var/lib/dsh-at` to `/etc/dsh-at/hub.env` and install
+the updated unit. Without the writable data directory the hub still runs, but
+the plugin-sync endpoints report `plugin-sync-unavailable`.
 
 ## Troubleshooting
 
@@ -126,3 +146,10 @@ sudo systemctl restart dsh-at-hub
   and the registration secret matches `/etc/dsh-at/hub.env`.
 - **Hub lists no computers**: check the host admin page for a last error. The
   host connects outward; it does not require an inbound port on the computer.
+- **Plugin sync reports `plugin-sync-unavailable`**: confirm the service unit
+  has `StateDirectory=dsh-at` / `ReadWritePaths=/var/lib/dsh-at`, the data
+  directory is writable by `dsh-at`, and `/etc/dsh-at/hub.env` sets
+  `DSH_AT_HUB_DATA_DIR=/var/lib/dsh-at`. Restart the service after changing
+  the unit or environment file.
+- **Snapshot upload returns 413 behind Nginx**: raise `client_max_body_size` to
+  at least `2m` for the hub vhost; a snapshot is capped at 1 MiB by the hub.

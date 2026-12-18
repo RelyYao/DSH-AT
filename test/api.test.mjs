@@ -34,6 +34,16 @@ function fixture({ remoteAvailable = true } = {}) {
       calls.push('remoteLoginUrl')
       return 'https://dsh.example.com/?token=test'
     },
+    async listSessions() {
+      calls.push('listSessions')
+      return [
+        { id: 's1', title: 'Alpha', cwd: '/work/alpha', updatedAt: 100, running: false, blank: false },
+      ]
+    },
+    async searchSessions(query) {
+      calls.push(`searchSessions:${query}`)
+      return { items: [{ id: 's1', snippet: 'Alpha hit' }], hasMore: false }
+    },
   }
   const api = createHostApi({
     store,
@@ -94,5 +104,24 @@ test('a remote login ticket is only created when DSH remote access is reachable'
     assert.deepEqual(unavailable.calls, ['remoteStatus'])
   } finally {
     unavailable.cleanup()
+  }
+})
+
+test('session search combines content hits with session metadata', async () => {
+  const { api, cleanup } = fixture()
+  try {
+    const result = await api.searchSessions({ query: 'alpha' })
+    assert.equal(result.ok, true)
+    assert.equal(result.items.length, 1)
+    assert.deepEqual(result.items[0], {
+      id: 's1',
+      title: 'Alpha',
+      cwd: '/work/alpha',
+      updatedAt: 100,
+      running: false,
+      snippet: 'Alpha hit',
+    })
+  } finally {
+    cleanup()
   }
 })

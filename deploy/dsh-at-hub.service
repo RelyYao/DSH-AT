@@ -16,7 +16,9 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=
+StateDirectory=dsh-at
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/dsh-at
 
 [Install]
 WantedBy=multi-user.target

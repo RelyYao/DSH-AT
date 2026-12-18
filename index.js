@@ -4,6 +4,7 @@ import { createGateway } from './lib/gateway.js'
 import { createHostApi } from './lib/api.js'
 import { createHostServer } from './lib/server.js'
 import { createHubClient } from './lib/hub-client.js'
+import { createPluginSync } from './lib/plugin-sync-host.js'
 import { requestUrl } from './lib/http.js'
 
 const manifest = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
@@ -93,11 +94,19 @@ export function apply(ctx) {
     reconnect: () => hubClient?.reconnect?.(),
   }
 
+  const pluginSync = createPluginSync({
+    ctx,
+    store,
+    version: manifest.version,
+    log,
+  })
+
   const api = createHostApi({
     store,
     gateway,
     hub: hubFacade,
     dshWeb: { url: () => dshWebUrlOf(ctx) },
+    pluginSync,
     serverInfo: () => (hostServer
       ? hostServer.serverInfo()
       : {

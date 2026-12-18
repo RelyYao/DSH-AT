@@ -22,6 +22,15 @@ function fakeContext() {
     },
     'session/state': { cursor: 1, active: true, running: false, queue: [], pendingInput: [] },
     'session/create': { sessionId: 'created', agentPreset: 'standard' },
+    'session/search': {
+      items: [
+        { sessionId: 's1', snippet: 'hello world' },
+        { sessionId: 's2', snippet: 'another hit' },
+      ],
+      hasMore: true,
+    },
+    'session/rename': { title: 'Renamed', seq: 9 },
+    'session/fork': { sessionId: 'forked' },
     'session/prompt': { accepted: true },
     'session/cancel': { accepted: true },
     'remoteConnection/status': {
@@ -121,4 +130,25 @@ test('DSH remote connection remains on the owner gateway with its generated meth
   assert.deepEqual(remoteCalls[1].args, {})
   assert.deepEqual(remoteCalls[2].args, {})
   assert.deepEqual(remoteCalls[0].peer, { id: 'owner' })
+})
+
+test('search, rename, and fork use the Session gateway request shapes', async () => {
+  const { ctx, calls } = fakeContext()
+  const gateway = createGateway(ctx)
+
+  const found = await gateway.searchSessions('  hello  ')
+  assert.equal(found.items.length, 2)
+  assert.deepEqual(found.items[0], { id: 's1', snippet: 'hello world' })
+  assert.equal(found.hasMore, true)
+
+  const renamed = await gateway.renameSession('s1', '  Renamed  ')
+  assert.equal(renamed.title, 'Renamed')
+  const forked = await gateway.forkSession('s1', 42)
+  assert.equal(forked.sessionId, 'forked')
+
+  const byMethod = method => calls.find(call => call.method === method)
+  assert.deepEqual(byMethod('search').args, { request: { query: 'hello' } })
+  assert.deepEqual(byMethod('rename').args, { request: { sessionId: 's1', title: 'Renamed' } })
+  assert.deepEqual(byMethod('fork').args, { request: { sessionId: 's1', atSeq: 42 } })
+  await assert.rejects(() => gateway.renameSession('s1', ' '), error => error.code === 'bad-title')
 })

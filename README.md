@@ -13,6 +13,8 @@ Repository: <https://github.com/RelyYao/DSH-AT> · Plugin id: `dsh-at` · Local 
 5. **Account-area entry** — the plugin adds an icon beside the account launcher. Clicking it opens the H5 setup page with the current QR codes.
 6. **No dead end** — the setup page has a **Back to DSH** action, and an H5 opened from DSH keeps a **DSH** link back to the host. It works even when the entry opens in the same window.
 7. **Bilingual UI** — the H5 and setup screens follow the browser language and include a **中文 / EN** switch in the top bar. Plugin metadata is localized for both languages.
+8. **DSH Web-style workspace** — the H5 uses a sidebar with workspace groups, session search, an account-style machine switcher, a conversation surface and a docked composer. Sessions can be renamed and forked from the list.
+9. **Plugin sync** — a computer can upload its installed bundle/plugin inventory and non-secret profile config to the hub. Select machines, merge/dedupe their snapshots, preview the result and apply it from the local setup page. Credential-like config fields are removed before upload.
 
 It is a DeepSeek Harness plugin plus a small standalone hub server. It is not a native app.
 
@@ -47,13 +49,15 @@ The hub:
 - serves the same H5 shell with `mode: hub`;
 - lists connected hosts at `/api/aihub/hub/machines`;
 - forwards `/api/aihub/host/:instanceId/api/aihub/v1/*` over the host's WebSocket;
-- does not store Session data or host tokens.
+- stores opted-in plugin-sync snapshots (bundle inventory, addressable plugin rows, non-secret profile config) in a data directory;
+- does not store Session data, host tokens or plugin-private storage.
 
 The H5:
 
 - stores one host token per machine in the browser;
 - keeps multiple direct hosts, or all hosts on a hub;
 - polls the host Session API; prompts are queued when a turn is running.
+- exposes a DSH Web-style sidebar with workspace groups, session search, rename, fork, a conversation view and a composer.
 - can hand a paired browser over to the complete DSH web UI through DSH's own remote-connection login.
 
 The setup page:
@@ -61,6 +65,7 @@ The setup page:
 - generates QR codes for every usable H5 address, with a one-time pairing code embedded;
 - shows the same QR codes for a public URL, a public hub, LAN, and loopback;
 - creates a one-use DSH remote-connection login QR when DSH's advertised URL is reachable from another device.
+- uploads and merges plugin snapshots with the configured hub, and applies a previewed merge to this computer.
 
 ## Install
 
@@ -96,7 +101,8 @@ The `dsh-at-hub` binary is part of this package. It needs Node.js 20+.
 ```sh
 cd /path/to/DSH-AT
 npm install
-DSH_AT_HUB_SECRET='replace-with-a-long-random-secret' node bin/dsh-at-hub.js --port 43100
+DSH_AT_HUB_SECRET='replace-with-a-long-random-secret' \
+  node bin/dsh-at-hub.js --port 43100 --data-dir /var/lib/dsh-at
 ```
 
 Then on each computer:
@@ -116,6 +122,7 @@ Open the hub H5 at the hub URL. It lists all connected computers. Pair each one 
 | `DSH_AT_HUB_SECRET` | hub + host | Required shared registration secret. |
 | `DSH_AT_HUB_PORT` | hub | Listen port, default `43100`. |
 | `DSH_AT_HUB_HOST` | hub | Bind address, default `0.0.0.0`. |
+| `DSH_AT_HUB_DATA_DIR` | hub | Directory for plugin-sync snapshots, default `./data` next to the package. Use a persistent path such as `/var/lib/dsh-at` in a service. |
 | `DSH_AT_HUB_URL` | host | Fallback hub base URL when no URL is saved in the admin page. |
 | `DSH_AT_BIND` | host | H5 bind address, default `0.0.0.0`. |
 | `DSH_AT_PORT` | host | Preferred H5 port, default `43110`. |
@@ -140,6 +147,10 @@ After=network.target
 [Service]
 WorkingDirectory=/opt/dsh-at
 Environment=DSH_AT_HUB_SECRET=replace-me
+Environment=DSH_AT_HUB_DATA_DIR=/var/lib/dsh-at
+StateDirectory=dsh-at
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/dsh-at
 ExecStart=/usr/bin/node /opt/dsh-at/bin/dsh-at-hub.js --port 43100
 Restart=always
 RestartSec=3
@@ -232,6 +243,9 @@ as well as under DSH Web.
 - A setup-page QR is a credential-bearing artifact: it includes the current pairing code. The setup page is loopback-only, and the code rotates after one successful pair.
 - The full DSH login QR uses DSH's own one-use remote-connection ticket. The plugin never persists or logs that ticket; it is created only when the owner asks for it and expires after two minutes.
 - The hub requires `DSH_AT_HUB_SECRET` for host registration. The host sends it as an `x-aihub-secret` header on the WebSocket handshake.
+- Plugin-sync upload, list and merge endpoints also require `x-aihub-secret`; browsers on the hub H5 cannot read snapshots. Applying a merge is a loopback-only admin action.
+- Plugin snapshots are sanitized on the source computer and again at the hub. Credential-like fields (`apiKey`, `token`, `secret`, `password`, `authorization`, `cookie`, `credential`, …) are removed, while env/file references such as `apiKeyEnv` survive. Local secrets are not deleted by a merge.
+- Plugin sync covers installed bundles, addressable plugin rows and the profile patch's explicit config overrides. It does not upload Session content, plugin-private databases/memories, or secrets.
 - The hub never stores host tokens; they are issued by the host and forwarded in the H5's `Authorization` header.
 - A paired browser has full Session control on that host (read history, send prompts, cancel turns). Only pair devices you trust. Revoke lost devices from the host admin page.
 - Direct LAN access uses plain HTTP. Do not use direct HTTP on an untrusted network. Use the hub behind HTTPS, or a private VPN.
@@ -245,6 +259,7 @@ as well as under DSH Web.
 - It does not reimplement the original AI-HUB's separate P2P "remote computer" host-pairing protocol; the full-web path uses DSH's own remote connection.
 - The in-menu `DSH-AT` row is best-effort because DSH has no official menu-row slot; the sidebar icon beside the account launcher is the stable entry.
 - Session updates are polled rather than streamed; approvals and questions are not answerable from the H5; file upload, Git, plugin management, schedules, and subagent controls are not exposed.
+- Plugin sync does not automatically install local-path/linked bundles on another computer, and version differences are reported rather than silently upgraded. It does not sync plugin-private state such as memories, databases or sessions.
 
 ## Files and state
 
@@ -254,12 +269,17 @@ as well as under DSH Web.
   - optional public H5 base URL;
   - hashed device tokens;
   - hub URL and secret.
+- Plugin-sync apply backups: `$DSH_HOME/dsh-at/plugin-sync-backups/<timestamp>/` contains
+  `cordis.patch.yml` and `package.json` from before an apply.
 - H5 source: `web/`.
 - H5 translations: `web/i18n.js` (`en` source strings plus the `zh` catalogue).
 - Host entry: `index.js`.
 - Client entry beside the account launcher: `client.js`.
 - Host HTTP server: `lib/server.js`.
 - Hub server: `lib/hub-server.js`.
+- Plugin sync model and merge rules: `lib/plugin-sync.js`.
+- Host plugin sync adapter: `lib/plugin-sync-host.js`.
+- Hub plugin snapshot store: `lib/plugin-sync-store.js`.
 - Hub entry point: `bin/dsh-at-hub.js`.
 - Host gateway adapter: `lib/gateway.js`.
 - URL and quick-pair helpers: `lib/links.js`.
@@ -276,10 +296,13 @@ GET  /api/aihub/v1/status
 POST /api/aihub/v1/pair                    { code, deviceName }
 GET  /api/aihub/v1/me
 GET  /api/aihub/v1/sessions
+GET  /api/aihub/v1/sessions/search?q=...
 POST /api/aihub/v1/session                 create a conversation
 GET  /api/aihub/v1/session/events?sessionId=...
 POST /api/aihub/v1/session/prompt          { sessionId, text, mode? }
 POST /api/aihub/v1/session/cancel          { sessionId }
+POST /api/aihub/v1/session/rename          { sessionId, title }
+POST /api/aihub/v1/session/fork            { sessionId, atSeq? }
 POST /api/aihub/v1/remote-ticket           one-use DSH full-web login ticket
 ```
 
@@ -293,6 +316,11 @@ POST /api/aihub/admin/hub                  { url, secret }
 POST /api/aihub/admin/name                 { name }
 POST /api/aihub/admin/public-url           { url }
 POST /api/aihub/admin/remote/ticket        create one-use DSH login QR
+GET  /api/aihub/admin/plugin-sync          local snapshot summary and capabilities
+GET  /api/aihub/admin/plugin-sync/cloud    snapshots saved on the configured hub
+POST /api/aihub/admin/plugin-sync/upload   upload this computer's snapshot
+POST /api/aihub/admin/plugin-sync/preview  { instanceIds } merge + local change plan
+POST /api/aihub/admin/plugin-sync/apply    apply a previewed merge
 ```
 
 Admin `POST` requests must use `Content-Type: application/json`; this surface
@@ -310,6 +338,9 @@ Hub:
 ```text
 GET  /api/aihub/hub/health
 GET  /api/aihub/hub/machines
+GET  /api/aihub/hub/plugin-sync/snapshots   list saved machine snapshots (host secret)
+POST /api/aihub/hub/plugin-sync/snapshots   save one machine snapshot (host secret)
+POST /api/aihub/hub/plugin-sync/merge       merge selected snapshots (host secret)
 GET  /api/aihub/host/:instanceId/api/aihub/v1/*
 WS   /api/aihub/hub/ws
 ```
