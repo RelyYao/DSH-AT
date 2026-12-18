@@ -259,6 +259,7 @@ as well as under DSH Web.
 - It does not reimplement the original AI-HUB's separate P2P "remote computer" host-pairing protocol; the full-web path uses DSH's own remote connection.
 - The in-menu `DSH-AT` row is best-effort because DSH has no official menu-row slot; the sidebar icon beside the account launcher is the stable entry.
 - Session updates are polled rather than streamed; approvals and questions are not answerable from the H5; file upload, Git, plugin management, schedules, and subagent controls are not exposed.
+- H5 search uses DSH's session-query content index when enabled. If a deployment disables that index (`SESSION_QUERY_SEARCH_DISABLED` / `openAt: "never"`), the H5 falls back to session title and workspace-name matching and labels the result.
 - Plugin sync does not automatically install local-path/linked bundles on another computer, and version differences are reported rather than silently upgraded. It does not sync plugin-private state such as memories, databases or sessions.
 
 ## Files and state
