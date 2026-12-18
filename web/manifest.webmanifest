@@ -1,0 +1,19 @@
+{
+  "name": "DSH-AT",
+  "short_name": "DSH-AT",
+  "description": "Mobile browser access to DeepSeek Harness across several computers.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b0b0d",
+  "theme_color": "#0b0b0d",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

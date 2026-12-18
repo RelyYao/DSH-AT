@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DSH-AT",
+    "description": "DSH-AT 为 DeepSeek Harness 提供 H5 访问和多机 Hub：扫码配对、一个地址访问多台电脑，并保留 DSH 自带的完整网页远程登录。"
+  }
+}

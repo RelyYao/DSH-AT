@@ -1,0 +1,77 @@
+{
+  "name": "dsh-at",
+  "version": "0.2.0",
+  "private": true,
+  "description": "DSH-AT: H5 access and a multi-machine hub for DeepSeek Harness.",
+  "license": "MIT",
+  "author": "RelyYao",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RelyYao/DSH-AT.git"
+  },
+  "homepage": "https://github.com/RelyYao/DSH-AT#readme",
+  "bugs": {
+    "url": "https://github.com/RelyYao/DSH-AT/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "h5",
+    "remote-access",
+    "multi-machine",
+    "hub"
+  ],
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "dsh": ">=0.2.0-0 || ^0.3.0-0",
+    "node": ">=20"
+  },
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "dsh-at-hub": "bin/dsh-at-hub.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/**/*.js",
+    "bin/**/*.js",
+    "web/**/*",
+    "locale/*.json",
+    "docs/**/*.md",
+    "deploy/**/*",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "hub": "node bin/dsh-at-hub.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

@@ -1,0 +1,119 @@
+# Deploying the DSH-AT hub
+
+The hub is the fixed public endpoint for H5 access and multi-machine
+connections. It listens on a loopback port and a reverse proxy such as Caddy
+terminates HTTPS. Hosts connect outward to the hub, so only the hub needs a
+public address.
+
+## Requirements
+
+- a Linux server with systemd;
+- Node.js 20 or newer;
+- Caddy (recommended) or Nginx;
+- a domain whose `A`/`AAAA` records point to the server;
+- inbound TCP 80 and 443 allowed. Do not expose the hub's own port publicly.
+
+On Debian/Ubuntu, install the prerequisites with your distribution's packages:
+
+```sh
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt-get install -y nodejs caddy
+```
+
+## Install
+
+Copy or clone this repository to the server, then run the following from the
+repository root. Replace the example domain.
+
+```sh
+sudo install -d -m 755 /opt/dsh-at
+sudo rsync -a --delete --exclude node_modules --exclude .git ./ /opt/dsh-at/
+cd /opt/dsh-at
+sudo npm ci --omit=dev
+
+sudo useradd --system --home /opt/dsh-at --shell /usr/sbin/nologin dsh-at 2>/dev/null || true
+sudo install -d -m 700 /etc/dsh-at
+```
+
+Create the environment file with a long random shared secret. Keep this file
+private; every host plugin that connects to the hub needs the same value.
+
+```sh
+sudo sh -c 'umask 077; secret=$(openssl rand -base64 32 | tr -d "\n"); printf "DSH_AT_HUB_HOST=127.0.0.1\nDSH_AT_HUB_PORT=43100\nDSH_AT_HUB_SECRET=%s\n" "$secret" > /etc/dsh-at/hub.env'
+```
+
+Install and start the service:
+
+```sh
+sudo install -m 644 /opt/dsh-at/deploy/dsh-at-hub.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now dsh-at-hub
+sudo systemctl status dsh-at-hub --no-pager
+```
+
+The unit runs `/opt/dsh-at/bin/dsh-at-hub.js` as the `dsh-at` user and reads
+`/etc/dsh-at/hub.env`. To inspect the generated secret for entry into each
+host's local admin page:
+
+```sh
+sudo cat /etc/dsh-at/hub.env
+```
+
+Never commit that value to the repository or paste it into a public channel.
+
+## TLS and fixed domain
+
+Point the domain at the server, then add the Caddy site block. If Caddy is
+dedicated to DSH-AT, the example can be the whole Caddyfile; otherwise merge
+just the site block into the existing file.
+
+```sh
+sudo cp deploy/Caddyfile.example /etc/caddy/dsh-at.Caddyfile
+# edit /etc/caddy/dsh-at.Caddyfile and replace dsh-at.example.com with your domain
+# On a dedicated server use it as /etc/caddy/Caddyfile. Otherwise add:
+#   import /etc/caddy/dsh-at.Caddyfile
+# to the main Caddyfile.
+sudo systemctl reload caddy
+```
+
+Caddy obtains and renews the certificate automatically. It proxies both the H5
+HTTP endpoints and the hub WebSocket upgrade to `127.0.0.1:43100`.
+
+Now verify the public endpoint:
+
+```sh
+curl -fsS https://dsh-at.example.com/api/aihub/hub/health
+```
+
+Open `https://dsh-at.example.com/` to see the hub H5. It lists connected
+computers.
+
+## Connect each DSH computer
+
+On each computer that runs DeepSeek Harness:
+
+1. Open DSH-AT's local admin page.
+2. Under **Multi-machine hub**, enter `https://dsh-at.example.com` and the same
+   `DSH_AT_HUB_SECRET`.
+3. Save and confirm the status becomes **Connected**.
+4. Open the hub H5 and pair that computer with its local six-digit code.
+   Each computer keeps its own code and device list.
+
+## Upgrade
+
+```sh
+cd /opt/dsh-at
+sudo rsync -a --delete --exclude node_modules --exclude .git /path/to/DSH-AT/ ./
+sudo npm ci --omit=dev
+sudo systemctl restart dsh-at-hub
+```
+
+## Troubleshooting
+
+- **Service exits immediately**: check `journalctl -u dsh-at-hub -n 80`.
+- **Certificate not issued**: confirm DNS points to this server and ports 80/443
+  are reachable.
+- **Host remains "Not connected"**: confirm the hub URL starts with `https://`
+  and the registration secret matches `/etc/dsh-at/hub.env`.
+- **Hub lists no computers**: check the host admin page for a last error. The
+  host connects outward; it does not require an inbound port on the computer.

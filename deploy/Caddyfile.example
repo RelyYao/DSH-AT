@@ -1,0 +1,5 @@
+# Replace dsh-at.example.com with your own domain pointing at this server.
+dsh-at.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:43100
+}
