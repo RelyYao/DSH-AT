@@ -5,7 +5,7 @@
   const STORE_KEY = 'dsh-at.v1'
   const LEGACY_STORE_KEY = 'aihub-h5.v1'
   const DSH_URL = safeHttpUrl(cfg.dshUrl)
-  const INITIAL_RETURN_URL = safeHttpUrl(new URLSearchParams(location.search).get('return'))
+  const INITIAL_RETURN_URL = safeDshReturnUrl(new URLSearchParams(location.search).get('return'))
   const root = document.getElementById('view')
   const modalRoot = document.getElementById('modal-root')
   const toastRoot = document.getElementById('toast-root')
@@ -16,6 +16,16 @@
     try {
       const url = new URL(raw)
       return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : ''
+    } catch {
+      return ''
+    }
+  }
+
+  function safeDshReturnUrl(value) {
+    const href = safeHttpUrl(value)
+    if (!href || !DSH_URL) return ''
+    try {
+      return new URL(href).origin === new URL(DSH_URL).origin ? href : ''
     } catch {
       return ''
     }
