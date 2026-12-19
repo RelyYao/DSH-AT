@@ -83,6 +83,15 @@ sudo systemctl reload caddy
 Caddy obtains and renews the certificate automatically. It proxies both the H5
 HTTP endpoints and the hub WebSocket upgrade to `127.0.0.1:43100`.
 
+The hub limits pairing attempts per public client address. When the immediate
+peer is loopback, it reads the rightmost `X-Forwarded-For` value; it ignores
+`X-Real-IP`, because some proxies pass a client-supplied `X-Real-IP` through
+unchanged. The example Caddyfile sets both headers from the real remote host,
+and the Nginx configuration appends the real address to `X-Forwarded-For`.
+Keep that behavior: if your proxy does not set `X-Forwarded-For`, every
+proxied user shares the proxy's address and the per-client limit is less
+precise.
+
 Now verify the public endpoint:
 
 ```sh

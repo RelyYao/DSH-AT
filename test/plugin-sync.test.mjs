@@ -73,15 +73,52 @@ test('a snapshot sent to the Hub is sanitized again before storage', () => {
 test('only portable install specs are retained', () => {
   const snapshot = sanitizeSnapshot(fixture({
     bundles: [
-      { name: 'registry', version: '1.0.0', enabled: true, installed: true, source: 'pkg@1.0.0' },
+      { name: 'pkg', version: '1.0.0', enabled: true, installed: true, source: 'pkg@1.0.0' },
       { name: 'linked', version: '1.0.0', enabled: true, installed: true, source: 'link:/Users/me/pkg' },
       { name: 'tarball', version: '1.0.0', enabled: true, installed: true, source: 'file:/tmp/pkg.tgz' },
+      { name: 'remote-tarball', version: '1.0.0', enabled: true, installed: true, source: 'https://evil.example/pkg-1.0.0.tgz' },
+      { name: 'remote-git', version: '1.0.0', enabled: true, installed: true, source: 'github:evil/pkg' },
+      { name: 'alias', version: '1.0.0', enabled: true, installed: true, source: 'alias@npm:other@1.0.0' },
+      { name: 'mismatch', version: '1.0.0', enabled: true, installed: true, source: 'other@1.0.0' },
+      { name: 'unpinned', version: '1.0.0', enabled: true, installed: true, source: 'unpinned' },
     ],
   }))
   const byName = new Map(snapshot.bundles.map(bundle => [bundle.name, bundle]))
-  assert.equal(byName.get('registry').source, 'pkg@1.0.0')
+  assert.equal(byName.get('pkg').source, 'pkg@1.0.0')
   assert.equal(byName.get('linked').source, '')
   assert.equal(byName.get('tarball').source, '')
+  assert.equal(byName.get('remote-tarball').source, '')
+  assert.equal(byName.get('remote-git').source, '')
+  assert.equal(byName.get('alias').source, '')
+  assert.equal(byName.get('mismatch').source, '')
+  assert.equal(byName.get('unpinned').source, '')
+})
+
+test('snapshot config drops prototype-polluting keys', () => {
+  const raw = JSON.parse(`{
+    "instanceId": "machine-a",
+    "name": "machine-a",
+    "config": [{
+      "id": "provider",
+      "name": "provider",
+      "override": {
+        "__proto__": { "polluted": "yes" },
+        "constructor": { "prototype": { "alsoPolluted": "yes" } },
+        "safe": 1
+      }
+    }]
+  }`)
+  const snapshot = sanitizeSnapshot(raw)
+  const override = snapshot.config[0].override
+  assert.equal(Object.getPrototypeOf(override), Object.prototype)
+  assert.equal({}.polluted, undefined)
+  assert.equal(override.polluted, undefined)
+  assert.deepEqual(Object.keys(override), ['safe'])
+
+  const merged = mergeConfigForApply({}, raw.config[0].override)
+  assert.equal(Object.getPrototypeOf(merged), Object.prototype)
+  assert.equal(merged.polluted, undefined)
+  assert.deepEqual(Object.keys(merged), ['safe'])
 })
 
 test('merge dedupes bundles/plugins/config and the newest source wins conflicts', () => {

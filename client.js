@@ -46,17 +46,17 @@
       color: var(--dsw-alias-label-primary, #eee);
       display: flex;
       flex-direction: column;
-      height: min(660px, calc(100dvh - 96px));
+      height: min(840px, calc(100dvh - 48px));
       max-height: calc(100dvh - 24px);
       max-width: calc(100vw - 24px);
-      min-height: 360px;
-      min-width: 320px;
+      min-height: min(420px, calc(100dvh - 24px));
+      min-width: min(420px, calc(100vw - 24px));
       overflow: hidden;
       pointer-events: auto;
       position: fixed;
       resize: both;
       right: 16px;
-      width: min(420px, calc(100vw - 24px));
+      width: min(760px, calc(100vw - 32px));
       z-index: 2147483000;
     }
     .dsh-at-panel-head {

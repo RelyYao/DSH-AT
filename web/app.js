@@ -449,7 +449,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
   }
 
   async function adminRequest(path, { method = 'GET', body } = {}) {
-    const headers = { accept: 'application/json' }
+    const headers = { accept: 'application/json', 'x-dsh-at-admin': '1' }
     if (body !== undefined) headers['content-type'] = 'application/json'
     const response = await fetch(`/api/aihub/admin/${path}`, {
       method,
@@ -2760,6 +2760,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
 
     body.push(h('p', { class: 'muted small', text: t('Save this computer’s installed plugins and config to your Hub, then merge snapshots from selected computers and apply the result here.') }))
     body.push(h('p', { class: 'faint small', text: t('Credential-like config fields are removed before upload; local secrets stay on this computer.') }))
+    body.push(h('p', { class: 'faint small', text: t('Only apply snapshots from computers you control and trust. A snapshot can change plugin settings on this computer.') }))
 
     if (info.localError) {
       body.push(h('div', { class: 'form-error', role: 'alert', text: info.localError }))
@@ -2899,7 +2900,7 @@ import { detectLocale, normalizeLocale, translate } from './i18n.js'
           )
           : null,
         (plan.missingBundles || []).some(item => !item.installable)
-          ? h('p', { class: 'faint small', text: t('Bundles without a portable source are not installed automatically.') })
+          ? h('p', { class: 'faint small', text: t('Only npm-registry package sources are eligible. Git repositories, tarball URLs, local paths and aliases are never installed automatically.') })
           : null,
         (plan.versionChanges || []).length
           ? h('p', { class: 'faint small', text: t('Version differences are reported, not changed automatically.') })

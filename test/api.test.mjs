@@ -108,6 +108,29 @@ test('a remote login ticket is only created when DSH remote access is reachable'
   }
 })
 
+test('pairing attempts are limited per client address', () => {
+  const { api, store, cleanup } = fixture()
+  try {
+    const wrong = store.state.pairingCode === '000000' ? '000001' : '000000'
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      assert.throws(
+        () => api.pair({ code: wrong, deviceName: 'test', ip: '203.0.113.9' }),
+        error => error.status === 401,
+      )
+    }
+    assert.throws(
+      () => api.pair({ code: wrong, deviceName: 'test', ip: '203.0.113.9' }),
+      error => error.status === 429,
+    )
+    assert.throws(
+      () => api.pair({ code: wrong, deviceName: 'test', ip: '203.0.113.10' }),
+      error => error.status === 401,
+    )
+  } finally {
+    cleanup()
+  }
+})
+
 test('session search combines content hits with session metadata', async () => {
   const { api, cleanup } = fixture()
   try {

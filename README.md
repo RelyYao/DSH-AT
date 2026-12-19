@@ -226,8 +226,8 @@ plugin:
   the account menu's Settings/Feedback icons and cloning one of its rows.
 
 The adjacent icon remains the reliable fallback if a future DSH shell changes
-the menu structure. Clicking either entry opens a compact DSH-AT panel inside
-DSH (about 420×660, resizable), with **Open in browser** and a close button;
+the menu structure. Clicking either entry opens a large DSH-AT panel inside
+DSH (about 760×840, resizable), with **Open in browser** and a close button;
 **Esc** also closes it. The panel embeds the local setup page, so it never
 replaces the workspace. If the host does not expose an overlay slot, it falls
 back to a new tab; the setup page's **Back to DSH** covers that path. The
@@ -238,18 +238,22 @@ as well as under DSH Web.
 ## Security model
 
 - Pairing uses a six-digit code with a ten-minute lifetime. A successful pair issues a 180-day per-browser token. Tokens are stored only as SHA-256 hashes on the host.
-- Pair attempts are rate-limited per peer address.
-- The local admin page and its API accept only loopback clients with a loopback Host header and no proxy forwarding headers. A phone on the LAN cannot read the pairing code or hub secret.
+- Pair attempts are rate-limited per peer address. The hub also limits pairing attempts per public client address and adds an HMAC-signed client address when it forwards a request; the host accepts that address only with a signature derived from the shared hub secret. A browser on localhost cannot forge it, and direct localhost requests stay in a separate loopback bucket.
+- The local admin page and its API accept only loopback clients with a loopback Host header and no proxy forwarding headers. Every admin request must also carry `X-DSH-AT-Admin: 1`; a cross-origin page cannot send that header without a blocked preflight. A phone on the LAN cannot read the pairing code or hub secret.
+- The admin page can be framed only by its own origin, the DSH desktop shell, and the actual DSH Web origin (plus its loopback aliases on the same port). It is not frameable by arbitrary localhost services.
 - A setup-page QR is a credential-bearing artifact: it includes the current pairing code. The setup page is loopback-only, and the code rotates after one successful pair.
 - The full DSH login QR uses DSH's own one-use remote-connection ticket. The plugin never persists or logs that ticket; it is created only when the owner asks for it and expires after two minutes.
 - The hub requires `DSH_AT_HUB_SECRET` for host registration. The host sends it as an `x-aihub-secret` header on the WebSocket handshake.
 - Plugin-sync upload, list and merge endpoints also require `x-aihub-secret`; browsers on the hub H5 cannot read snapshots. Applying a merge is a loopback-only admin action.
 - Plugin snapshots are sanitized on the source computer and again at the hub. Credential-like fields (`apiKey`, `token`, `secret`, `password`, `authorization`, `cookie`, `credential`, …) are removed, while env/file references such as `apiKeyEnv` survive. Local secrets are not deleted by a merge.
+- Automatic install of missing bundles accepts only an npm-registry spec that matches the bundle name and has an explicit version or range. Git repositories, tarball URLs, local paths, and package aliases are never installed from a snapshot. Snapshots are still data from another computer; only apply them from machines you control and trust.
+- Snapshot and config normalization drops `__proto__`, `constructor`, and `prototype` keys so a crafted snapshot cannot pollute object prototypes.
 - Plugin sync covers installed bundles, addressable plugin rows and the profile patch's explicit config overrides. It does not upload Session content, plugin-private databases/memories, or secrets.
 - The hub never stores host tokens; they are issued by the host and forwarded in the H5's `Authorization` header.
 - A paired browser has full Session control on that host (read history, send prompts, cancel turns). Only pair devices you trust. Revoke lost devices from the host admin page.
 - Direct LAN access uses plain HTTP. Do not use direct HTTP on an untrusted network. Use the hub behind HTTPS, or a private VPN.
 - The H5 API is bearer-token based; CORS is open so a host's H5 can talk to another directly addressed host. Cookies and ambient credentials are not used.
+- The public hub machine listings (`/health` and `/machines`) expose only each host's instance id, display name, and online flag. They no longer include host versions, connection timestamps, or plugin-sync state.
 - The hub is a trusted relay. It does not persist Session content, but a request and its response pass through the hub process in clear (inside the TLS connection to the hub). Run your own hub; do not send private Sessions through a hub you do not trust.
 
 ## Known limits
@@ -260,7 +264,7 @@ as well as under DSH Web.
 - The in-menu `DSH-AT` row is best-effort because DSH has no official menu-row slot; the sidebar icon beside the account launcher is the stable entry.
 - Session updates are polled rather than streamed; approvals and questions are not answerable from the H5; file upload, Git, plugin management, schedules, and subagent controls are not exposed.
 - H5 search uses DSH's session-query content index when enabled. If a deployment disables that index (`SESSION_QUERY_SEARCH_DISABLED` / `openAt: "never"`), the H5 falls back to session title and workspace-name matching and labels the result.
-- Plugin sync does not automatically install local-path/linked bundles on another computer, and version differences are reported rather than silently upgraded. It does not sync plugin-private state such as memories, databases or sessions.
+- Plugin sync automatically installs only npm-registry bundles. Git, tarball URL, local-path, and alias sources are never installed from a snapshot, and version differences are reported rather than silently upgraded. It does not sync plugin-private state such as memories, databases or sessions.
 
 ## Files and state
 
@@ -324,8 +328,9 @@ POST /api/aihub/admin/plugin-sync/preview  { instanceIds } merge + local change 
 POST /api/aihub/admin/plugin-sync/apply    apply a previewed merge
 ```
 
-Admin `POST` requests must use `Content-Type: application/json`; this surface
-intentionally sends no CORS headers.
+Admin requests must include `X-DSH-AT-Admin: 1`. Admin `POST` requests must
+also use `Content-Type: application/json`; this surface intentionally sends no
+CORS headers.
 
 DSH Web side:
 
